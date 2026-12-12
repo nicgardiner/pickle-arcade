@@ -11,6 +11,7 @@ const ONLINE_MULTIPLAYER_GAMES = new Set([
   'sandfall', 'volt_rush', 'busy_byways',
   'starfall', 'hoop_fever', 'roblins', 'blackout',
   'touch_grass', 'galaxy_rush', 'turbo_derby',
+  'aftershock',
 ]);
 (function injectLobbySDK() {
   const params = new URLSearchParams(window.location.search);
@@ -60,6 +61,7 @@ const LEADERBOARD_GAMES = new Set([
   'snake',
   'switch_hunter_9',
   'stations',
+  'vehicle_crimes',
 ]);
 (function injectLeaderboardSDK() {
   const params = new URLSearchParams(window.location.search);
@@ -171,6 +173,9 @@ const LAUNCHER_API = {
   // App info (version + dev flag) — used by the feedback module
   getAppInfo: () => ipcRenderer.invoke('get-app-info'),
 
+  // This window's native fullscreen: setWindowFullscreen(true|false) sets it, () reads it → Promise<bool>
+  setWindowFullscreen: (want) => ipcRenderer.invoke('window-fullscreen', want),
+
   // Open an http(s) URL in the default browser (main.js rejects other protocols)
   openExternal: (url) => ipcRenderer.invoke('open-external', url),
 
@@ -243,6 +248,7 @@ const LAUNCHER_API = {
 const GAME_API_ALL = [
   'getAppInfo',
   'syncLauncherStorage',   // leaderboard-sdk.js persists rank + identity keys
+  'setWindowFullscreen',   // a game's own Fullscreen setting (windows open natively fullscreen)
 ];
 const GAME_API_BY_GAME = {
   scribble_sled:  ['sledList', 'sledRead', 'sledWrite', 'sledDelete', 'sledRename', 'sledCopy', 'sledExport'],
@@ -260,6 +266,75 @@ contextBridge.exposeInMainWorld('electronAPI', WINDOW_KIND.launcher ? LAUNCHER_A
   for (const k of [...GAME_API_ALL, ...(GAME_API_BY_GAME[WINDOW_KIND.gameId] || [])]) api[k] = LAUNCHER_API[k];
   return api;
 })());
+
+// ── Silent freeze (game windows) ───────────────────────────────
+// The bonus-cover popup (main.js → bonus-cover-popup.js, isolated world) dispatches
+// window events 'pickle-freeze' / 'pickle-thaw'. Installed in the MAIN world before
+// any game script runs, so every game freezes with no code of its own and no pause
+// screen: rAF and setTimeout callbacks are held, setInterval ticks dropped, the clocks
+// (performance.now, Date.now, rAF timestamps) stop, the game's AudioContexts suspend,
+// and input is swallowed. While frozen, a click anywhere fires 'pickle-bonus-dismiss'.
+// ponytail: a game timing itself with `new Date()` or ctx.currentTime of a context it
+// re-creates sees the gap; HTML <audio>/<video> keep playing.
+function installPickleFreeze() {
+  const w = window;
+  if (w.__pickleFreeze) return;
+  const raf = w.requestAnimationFrame.bind(w), sT = w.setTimeout.bind(w), sI = w.setInterval.bind(w);
+  const pnow = performance.now.bind(performance), dnow = Date.now;
+  let depth = 0, at = 0, off = 0, held = [], eatUntil = 0;
+  const frozen = () => depth > 0;
+  w.requestAnimationFrame = cb => raf(function f(t) { frozen() ? held.push(() => raf(f)) : cb(t - off); });
+  w.setTimeout = (fn, ms, ...a) => typeof fn !== 'function' ? sT(fn, ms, ...a)
+    : sT(function g() { frozen() ? held.push(g) : fn.apply(this, a); }, ms);
+  w.setInterval = (fn, ms, ...a) => typeof fn !== 'function' ? sI(fn, ms, ...a)
+    : sI(function () { if (!frozen()) fn.apply(this, a); }, ms);
+  performance.now = () => (frozen() ? at : pnow()) - off;
+  Date.now = () => (frozen() ? at : pnow()) - off + (dnow() - pnow());
+  const ctxs = new Set(), paused = new Set();
+  for (const k of ['AudioContext', 'webkitAudioContext']) {
+    const AC = w[k];
+    if (typeof AC === 'function') w[k] = class extends AC { constructor(...a) { super(...a); ctxs.add(this); } };
+  }
+  w.addEventListener('pickle-freeze', () => {
+    if (depth++) return;
+    at = pnow();
+    // The freeze can't reach inside an iframe (Pippin, Classic Arcade run their game in one):
+    // pull keyboard focus up to this window so keys pressed during the hold get swallowed here.
+    try { const f = document.activeElement; if (f && f.tagName === 'IFRAME') { f.blur(); w.focus(); } } catch {}
+    for (const c of ctxs) { if (c.state === 'closed') ctxs.delete(c); else if (c.state === 'running') { paused.add(c); c.suspend().catch(() => {}); } }
+  });
+  w.addEventListener('pickle-thaw', () => {
+    if (!depth || --depth) return;
+    off += pnow() - at;
+    for (const c of paused) c.resume().catch(() => {});
+    paused.clear();
+    const h = held; held = [];
+    h.forEach(fn => { try { fn(); } catch (e) { sT(() => { throw e; }); } });
+  });
+  // Input: swallow presses and motion while frozen; releases (keyup/mouseup/pointerup/
+  // touchend) pass so held keys don't stick. The click that dismisses is eaten whole.
+  const TAIL = new Set(['pointerup', 'mouseup', 'click', 'dblclick', 'auxclick', 'contextmenu']);
+  const swallow = e => {
+    if (!frozen()) {
+      if (!TAIL.has(e.type) || pnow() > eatUntil) return;   // only the dismissing click's tail
+      if (e.type === 'click') eatUntil = 0;
+    } else if (e.type === 'pointerup' || e.type === 'mouseup') {
+      return;                                               // releases always reach the game
+    } else if (e.type === 'pointerdown') {
+      eatUntil = pnow() + 800;
+      w.dispatchEvent(new Event('pickle-bonus-dismiss'));
+    }
+    e.stopImmediatePropagation();
+    if (e.cancelable) e.preventDefault();
+  };
+  for (const t of ['keydown', 'keypress', 'pointerdown', 'mousedown', 'click', 'dblclick', 'auxclick', 'contextmenu',
+    'wheel', 'touchstart', 'touchmove', 'pointermove', 'mousemove', 'pointerup', 'mouseup'])
+    w.addEventListener(t, swallow, { capture: true, passive: false });
+  Object.defineProperty(w, '__pickleFreeze', { value: { frozen } });
+}
+if (!WINDOW_KIND.launcher) {
+  try { contextBridge.executeInMainWorld({ func: installPickleFreeze }); } catch {}
+}
 
 // Partner mode (an outside dev's source run): leaderboard-sdk.js reads this in
 // every window, launcher and games, and turns submit() into a no-op.

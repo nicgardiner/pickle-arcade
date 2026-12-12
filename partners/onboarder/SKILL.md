@@ -238,7 +238,10 @@ the minimalist cover (5b). Skip 5c.
 
 ### 5b. The minimalist cover (always)
 
-A bold **gradient** background + one big centre symbol that gives the game instant identity.
+The game's own rich colour, a big title, and one big centre symbol that gives the game instant
+identity. Nothing else: no header band, no rule lines, no footer, no disc or halo behind the symbol.
+All 53 library covers were redone in this style on 2026-12-10. Open a few `covers/<id>.minimalist.svg`
+(e.g. `hedgerows`, `windward_isles`, `kickback`, `chess`) to see the target.
 
 #### The relevance bar
 
@@ -287,9 +290,11 @@ Anything in the SVG that isn't carrying that phrase gets deleted.
 Build it from basic shapes (circles, polygons, paths) in **the game's own palette** — pull the real
 hex colours off the thing you're drawing in the game's code.
 
-- Occupy roughly **300–340 px wide**, spanning about **y 500 → 810**, centred on **x ≈ 340**.
-- Wrap it in one `<g>` with a **soft drop shadow**: a dark ellipse at ~0.32–0.36 opacity under the
-  symbol, optionally blurred with `feGaussianBlur`.
+- Occupy roughly **440–540 px wide**, centred on **(340, 640)**, inside **y 330 → 960** (the title
+  owns the top). Easiest: draw at any size, then wrap it in
+  `<g transform="translate(340 640) scale(S) translate(-cx -cy)">` around its own centre.
+- Wrap it in one `<g>` with a **soft drop shadow**: an ellipse under the symbol in a dark tint of the
+  background hue (not pure black) at ~0.3–0.4 opacity, optionally blurred with `feGaussianBlur`.
 - **Outline the major shapes** with a dark stroke (4–6 px) so the silhouette survives at card size.
 - Prefix every `id` in `<defs>` with a short game tag (`aa`, `mm`) — covers are inlined next to each
   other and bare ids like `sky` or `glow` collide.
@@ -302,25 +307,36 @@ If the small render looks busy, delete elements, don't shrink them.
 
 #### The gradient
 
-A **2–3 stop linear gradient** matching the game's theme, **no pattern overlay**: richer mid-tones on
-top, falling off to a dark stop at the bottom so the title bar and symbol stay readable.
+A **2-stop vertical gradient in the game's own signature colour**: the colour a player would name for
+it (Snake's grass green, Sandfall's purple, Kickback's fiery orange). Top stop a little lighter than
+the bottom, both in the same hue family; a gentle hue shift (sunset, dusk) is fine when it suits.
+- **Rich mid-tone, not pastel, never black:** roughly HSL saturation 45–85 %, lightness ~45–75 %.
+  Moody games may go deeper (~25–40 %), but never below ~18 % and never grey mud.
+- **Its own identity.** Look at neighbouring covers: if one already uses that exact colour, vary
+  lightness or saturation so the two don't read as identical.
 
-| Game type        | Gradient vibe (top → bottom)                  | Symbol to draw (or emoji, if it passes the bar) |
-|------------------|-----------------------------------------------|-------------------------------------------------|
-| Space shooter    | electric navy → deep blue → near-black        | the player's own ship / the enemy silhouette    |
-| Mountain/climb   | slate-blue → forest green → dark green        | the climber's animal, mid-hop on its ledge      |
-| Dungeon RPG      | warm bronze → dark brown → near-black         | the signature weapon as it looks in-game        |
-| Board game       | rich slate/red/blue → its dark tone           | the actual piece, drawn (⛀-style glyphs fail)   |
-| Horror/maze      | muted amber or maroon → black                 | the door/eye/light source the game centres on   |
-| Flying/dodge     | bright sky-blue → dusk blue → dark            | the bird/craft the player controls              |
-| Party/guessing   | hot pink → violet → near-black                | the dial, buzzer, or card the round runs on     |
-| Naval/strategy   | teal → deep sea → near-black                  | the ship class or island the game builds        |
+| Game type        | Background (top → bottom), examples from the library | Symbol to draw (or emoji, if it passes the bar) |
+|------------------|------------------------------------------------------|-------------------------------------------------|
+| Space shooter    | deep space violet `#4B2C91 → #2A1660`                | the player's own ship / the enemy silhouette    |
+| Mountain/climb   | alpine slate blue `#3F76AE → #24507F`                | the climber's animal, mid-hop on its ledge      |
+| Dungeon/fantasy  | blood crimson `#8E2028 → #561018`, amber `#A8662A → #6A3A16` | the signature weapon as it looks in-game |
+| Board game       | felt green, wood gold `#DDA24A → #A8661E`, navy `#2B4F86 → #172D52` | the actual piece, drawn (⛀-style glyphs fail) |
+| Horror/maze      | mustard `#C9B23A → #85701A`, wine `#7E2D3E → #521B2A` | the door/eye/light source the game centres on   |
+| Flying/sky       | sky → sea `#86CDE8 → #2C80B0`                         | the bird/craft the player controls              |
+| Party/music      | hot magenta → violet `#B82C95 → #5E1A86`, scarlet     | the dial, buzzer, or card the round runs on     |
+| Cozy/builder     | golden field → meadow `#EBC867 → #7FA84E`             | the tile, building or island the game builds    |
+
+**Title:** the games.json title, upper-case, Arial Black, big (the template auto-fits 112 for one
+line, up to 100 for two). Two colours (ink + accent) only at a natural split (HEDGE|ROWS,
+KICK|BACK, WINDWARD / ISLES); otherwise one colour (CHESS, SERPENT). A one-word title stays on one
+line even when long. Both inks need ≥ 3:1 contrast against both stops: dark ink + a deep accent on a
+light/mid background, cream/white + a bright accent on a deep one.
 
 #### Generate it
 
-`partners/onboarder/minimalist-cover.mjs` holds the template (title bar, accent lines, gradient,
-footer bar — identical across the library). Write a small script in `work/` that calls it with your
-drawn symbol, e.g. `work/make-minimalist.mjs`:
+`partners/onboarder/minimalist-cover.mjs` holds the template (background, auto-fitted title, symbol
+slot — identical across the library; its header comment documents every option). Write a small
+script in `work/` that calls it with your drawn symbol, e.g. `work/make-minimalist.mjs`:
 
 ```js
 import fs from 'node:fs';
@@ -332,8 +348,9 @@ const DEFS = `<radialGradient id="aaHead" cx="35%" cy="26%" r="78%">
 <filter id="aaSoft" x="-40%" y="-40%" width="180%" height="180%"><feGaussianBlur stdDeviation="12"/></filter>`;
 
 // Alien Alps: the green alien head planted on its teal snowboard, tilted mid-carve. Nothing else.
-const SYMBOL = `<g>
-  <ellipse cx="348" cy="846" rx="200" ry="28" fill="#000" opacity="0.36" filter="url(#aaSoft)"/>
+// drawn around (344, 706) at its natural size, then centred on (340, 640) and enlarged ×1.15
+const SYMBOL = `<g transform="translate(340 640) scale(1.15) translate(-344 -700)">
+  <ellipse cx="348" cy="846" rx="200" ry="28" fill="#0e1838" opacity="0.4" filter="url(#aaSoft)"/>
   <g transform="translate(344 706) rotate(-15)">
     <g transform="translate(0 78)">   <!-- the board -->
       <path d="M -216 0 q 26 -42 68 -42 h 296 q 42 0 68 42 q -26 42 -68 42 h -296 q -42 0 -68 -42 Z"
@@ -350,14 +367,15 @@ const SYMBOL = `<g>
 </g>`;
 
 fs.writeFileSync(new URL('../covers/alien_alps.minimalist.svg', import.meta.url),
-  minimalistCover({ gameId: 'alien_alps', title: 'Alien Alps',
-    stops: ['#24406e', '#0e1c3e', '#04070f'], angle: 120, titleColor: '#7dffa0',
+  minimalistCover({ gameId: 'alien_alps', title: 'Alien/|Alps',
+    stops: ['#5574C2', '#31498F'], ink: '#F4F6FF', accent: '#A6F78D',
     symbolSvg: SYMBOL, symbolDefs: DEFS }));
 ```
 
-`angle` is the gradient direction in degrees (0 = left → right, 90 = top → bottom; e.g. 145 for a
-diagonal). `stops` go lightest first, darkest last. Pass `icon: '🎲'` instead of `symbolSvg` only for
-an emoji that cleared all three tests.
+In `title`, `/` breaks the line and `|` starts the accent colour (`'Hedge|rows'`, `'Windward/|Isles'`,
+`'Chess'` = one colour). `stops` is `[top, bottom]`. Pass `icon: '🎲'` instead of `symbolSvg` only
+for an emoji that cleared all three tests (the template sets it at size 340, centred at y 640). `size`
+overrides the auto-fitted title size if a wide-lettered title still crowds the edges in the render.
 
 **Reference symbols in the library** (open `covers/<id>.minimalist.svg` to study them):
 `ac130_spectre` (the AC-130's targeting reticle and gun ports), `hanbun` (a paper disc cut clean in
@@ -365,8 +383,12 @@ two, halves drifting apart along a white slash), `checkers` (a red king disc wit
 crown), `poke_clash_v7` (a Poké Ball), `settlers` (a golden resource hex with a red number token),
 `samewave` (a tuning dial: dark arc, a dozen chunky ticks, one needle — its scoring wedges were tried
 and cut), `alien_alps` (above), `windward_isles` (three tall pastel townhouses on a bare sand isle —
-water and a dock were tried and cut), `stations` (one neon station tower on its deck). Emoji, only
-because they're genuinely the object: 💥 `shellshock`, 🎙️ `dub_club`, 🎾 `baseline`.
+water and a dock were tried and cut), `stations` (one neon station tower on its deck), `shellshock`
+(the blue tank banking a shell off a barrier; it replaced a 💥 emoji), `pippin` (the game's enchanted
+Prism die with its cyan aura and sparkles: the special variant beats a plain die). Emoji, only
+because they're genuinely the object: 🎙️ `dub_club`, 🎾 `baseline`. Treat an emoji as a last resort.
+If two big neighbouring parts share a colour (a red shirt behind red drums), recolour the
+non-signature one to a hue that pops on the gradient.
 
 ### 5c. The custom illustrated cover (when no image was attached)
 
@@ -447,6 +469,27 @@ A cover carries **the game's title and no marketing copy**. Do NOT add:
 Rule of thumb: a line under ~24px that isn't painted onto an object in the scene doesn't belong.
 Spend the freed space on the artwork.
 
+#### What gets a cover sent back
+
+Lessons from the library owner's cover reviews (2026-12-11):
+- **Flat and dull.** Give it a strong value structure: one bright light (sun, glow, rays) behind a
+  dark, heavy-outlined hero, and a deep ground at the bottom. A hero alone against a big light beats
+  a busy background.
+- **A small, low hero with an empty bottom third.** Make the hero big and high; fill the bottom with
+  ground, water or a reflection.
+- **Large plain areas.** Texture skies and planets with the game's own detail: nebula, dust lanes,
+  stars of varied size, a lit planet rim, cloud bands, city lights.
+- **A still hero.** A moving hero yaws and banks toward its direction of travel, with its trail curving
+  behind it. Background threats must be big enough to read at card size.
+- **Invented effects.** Shots leave straight from the barrel tip; trails and explosions are the ones
+  the game draws, not dashed lines, pixel blocks or made-up debris.
+- **Awkward anatomy.** Hands grip things where the game holds them; limbs bend instead of stretching.
+- **UI in the art.** No highlight squares, selection rings or HUD bits.
+- **Lookalikes.** Avoid outfits or faces that read as a famous character (red cap + red shirt +
+  denim), even by accident.
+- **Same-colour neighbours.** Two big adjacent parts in one colour merge; recolour one.
+- **An unstated theme.** Show the game's subject (a music game's art gets notes, in the game's style).
+
 Save the scene as both `covers/<newId>.svg` and `covers/<newId>.default.svg` (identical), and `shot`
 it.
 
@@ -457,15 +500,16 @@ displayed. Record the minimalist design in it:
 
 ```json
 "coverConfig": {
-  "bg": "#02030f",
-  "titleColor": "#9fd2ff",
+  "bg": "#2A1660",
+  "titleColor": "#F3EEFF",
   "pattern": "none",
   "icon": "🚀",
-  "gradient": { "angle": 145, "stops": ["#1b2a6b", "#0a1140", "#02030f"] }
+  "gradient": { "angle": 90, "stops": ["#4B2C91", "#2A1660"] }
 }
 ```
 
-`bg` is the darkest stop; `icon` is a sensible representative emoji even when the symbol is drawn.
+`gradient` matches the cover's two stops (`angle` 90 = top → bottom), `bg` is the bottom stop,
+`titleColor` the title ink; `icon` is a sensible representative emoji even when the symbol is drawn.
 
 ---
 

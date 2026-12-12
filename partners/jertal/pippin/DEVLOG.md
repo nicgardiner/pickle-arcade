@@ -9,6 +9,7 @@
 - [ ] The Sell confirm (`#sellConfirm`, shop) still has Sell on the left; the library rule is cancel left / confirm right (the New Run confirm is swapped by the patch)
 
 ## Done
+- 2026-12-09 — (Nic's side, in `source/pippin.html`) Escape/P no longer drops the pause board once a round is decided (it showed behind "You Graduated!" and Game Over), and `hide()` clears `paused` so "Enter Endless" can't leave the map dead. Two lines in the menu block (`escToggle`, `hide`) — carry them into your next build
 - 2026-10-03 — converted to the patch-script model and moved here (partner portal). Before this, Pippin was hand-patched in place. `source/pippin.html` = the shipped file with the library layer taken out; `patch.mjs` puts it back; `node partners/build.mjs jertal pippin` reproduces the shipped `pippin.html` byte-for-byte
 - 2026-10-02 — three.js r128 + cannon.js 0.6.2 load from the library's `./vendor/` (starts offline)
 - 2026-09-24 — (shipped in v1.1.6) GPU-reset guards (blank cards/dice after sleep/resume; black liquid background)

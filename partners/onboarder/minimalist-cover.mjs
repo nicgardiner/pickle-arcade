@@ -1,49 +1,61 @@
-// Minimalist cover template for the partner onboarder (SKILL.md, step 5b).
-//   import { minimalistCover } from '../../../onboarder/minimalist-cover.mjs';
+// Minimalist cover template ("Style B", Nic 2026-12-10) — used by both onboarders:
+//   partners/onboarder/SKILL.md step 5b and the game-onboarder skill step 3a.
+//   import { minimalistCover } from '<repo>/partners/onboarder/minimalist-cover.mjs';
 //   fs.writeFileSync('covers/<id>.minimalist.svg', minimalistCover({ ... }));
-// gameId, title    — the title is drawn upper-case in the top bar
-// stops            — 2-3 hex colours, lightest first, darkest last
-// angle            — gradient direction in degrees (0 = left→right, 90 = top→bottom)
-// titleColor       — title + accent lines
-// symbolSvg        — the drawn symbol (PREFERRED): ~300-340 px wide, y 500-810, centred on x 340
-// symbolDefs       — <defs> content the symbol needs; prefix every id with a short game tag
-// icon             — emoji fallback, only when it passes the specific/unique/solid tests
+//
+// gameId      — used for the gradient id
+// title       — the games.json title; drawn UPPER-CASE. Two markers:
+//                 '|' = the accent colour starts here (only at a natural split: 'Hedge|rows', 'Kick|back')
+//                 '/' = line break (multi-word titles that won't fit one line: 'Windward/|Isles')
+//               One word stays on ONE line even when that makes it smaller ('Vector|drome').
+//               No '|' = one colour ('Chess', 'Serpent').
+// stops       — [top, bottom]: the game's OWN rich colour, top a little lighter than bottom. Mid-tone,
+//               saturated (HSL S 45–85 %, L ~45–75 %; moody games down to ~25 %). Never pastel, never black.
+// ink, accent — title colours; contrast ≥ 3:1 against both stops. Dark ink on a light/mid bg,
+//               cream/white + a bright accent on a deep one.
+// symbolSvg   — the drawn symbol (PREFERRED): ~440–540 wide, centred on (340, 640), inside y 330–960.
+// symbolDefs  — <defs> content the symbol needs; prefix every id with a short game tag
+// icon        — emoji fallback, only when it passes the specific/unique/solid tests
+// size        — optional title font size override (auto-fits otherwise)
 const esc = s => s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
-const r3 = v => Math.round(v * 1000) / 1000;
+const FONT = `font-family="'Arial Black','Segoe UI Black',Arial,sans-serif" font-weight="900"`;
+const EM = 0.8;          // rough Arial Black caps advance per letter, in em
+const MAX_W = 590;       // keeps ≥ 45 units of margin each side
 
-export function minimalistCover({ gameId, title, stops, angle, titleColor, symbolSvg, symbolDefs = '', icon }) {
-  const T = title.toUpperCase(), n = [...T].length;
-  const [fs, gap] = n <= 6 ? [76, 240] : n <= 8 ? [68, 220] : n <= 10 ? [60, 200]
-    : n <= 12 ? [54, 180] : n <= 15 ? [44, 140] : [36, 80];
-  const lw = Math.max(0, Math.floor((680 - 96 - gap) / 2)), rs = 48 + lw + gap;
-  const decor = lw > 15
-    ? `<rect x="48" y="100" width="${lw}" height="1.5" fill="${titleColor}" opacity="0.5"/>` +
-      `<rect x="${rs}" y="100" width="${lw}" height="1.5" fill="${titleColor}" opacity="0.5"/>`
-    : '';
-  const a = angle * Math.PI / 180, dx = Math.cos(a), dy = Math.sin(a);
-  const [x1, y1, x2, y2] = [0.5 - dx / 2, 0.5 - dy / 2, 0.5 + dx / 2, 0.5 + dy / 2].map(r3);
-  const stopsXml = stops.map((c, i) => `<stop offset="${r3(i / (stops.length - 1))}" stop-color="${c}"/>`).join('');
-  const gid = 'g' + gameId.replace(/[^A-Za-z0-9]/g, '');
+export function minimalistCover({ gameId, title, stops, ink, accent = ink, symbolSvg, symbolDefs = '', icon, size }) {
+  if (!Array.isArray(stops) || stops.length !== 2) throw new Error('minimalistCover: stops must be [top, bottom]');
+  const lines = title.toUpperCase().split('/');
+  const longest = Math.max(...lines.map(l => [...l.replace('|', '')].length));
+  const cap = [112, 100, 86][Math.min(lines.length, 3) - 1];
+  const ls = 3;
+  const fs = size ?? Math.min(cap, Math.floor((MAX_W - (longest - 1) * ls) / (EM * longest)));
+  const gap = Math.round(fs * 1.05);
+  const y0 = Math.round(190 - (lines.length - 1) * (gap / 2 - 8)); // 1 line: 190 · 2: ~150/245 · 3: ~116/206/296
+
+  let inAccent = false;    // '|' switches to the accent for the rest of the title, across lines
+  const tspans = lines.map((line, i) => {
+    const parts = line.split('|');
+    const segs = parts.map((p, j) => {
+      if (j > 0) inAccent = true;
+      return p ? `<tspan fill="${inAccent ? accent : ink}">${esc(p)}</tspan>` : '';
+    }).join('');
+    return `  <tspan x="340" y="${y0 + i * gap}">${segs}</tspan>`;
+  }).join('\n');
+
   if (!symbolSvg) {
     if (!icon) throw new Error('minimalistCover needs a drawn symbolSvg or an emoji icon');
-    symbolSvg = `<text x="340" y="660" text-anchor="middle" dominant-baseline="central" font-size="300">${icon}</text>`;
+    symbolSvg = `<text x="340" y="640" text-anchor="middle" dominant-baseline="central" font-size="340">${icon}</text>`;
   }
-  const t = esc(T);
+  const gid = 'bg' + gameId.replace(/[^A-Za-z0-9]/g, '');
   return `<svg width="400" height="600" viewBox="0 0 680 1020" xmlns="http://www.w3.org/2000/svg">
 <defs>
-<linearGradient id="${gid}" x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}">${stopsXml}</linearGradient>
+<linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="${stops[0]}"/><stop offset="1" stop-color="${stops[1]}"/></linearGradient>
 ${symbolDefs}</defs>
 <rect width="680" height="1020" fill="url(#${gid})"/>
-<rect x="0" y="0" width="680" height="148" fill="rgba(0,0,0,0.34)"/>
-<line x1="0" y1="148" x2="680" y2="148" stroke="${titleColor}" stroke-width="1.2"/>
-${decor}
-<text x="343" y="135" text-anchor="middle" font-family="'Arial Black','Impact',sans-serif"
-      font-weight="900" font-size="${fs}" fill="rgba(0,0,0,0.45)" letter-spacing="4">${t}</text>
-<text x="340" y="132" text-anchor="middle" font-family="'Arial Black','Impact',sans-serif"
-      font-weight="900" font-size="${fs}" fill="${titleColor}" letter-spacing="4">${t}</text>
+<text text-anchor="middle" ${FONT} font-size="${fs}" letter-spacing="${ls}">
+${tspans}
+</text>
 ${symbolSvg}
-<rect x="0" y="988" width="680" height="32" fill="rgba(0,0,0,0.34)"/>
-<line x1="0" y1="988" x2="680" y2="988" stroke="${titleColor}" stroke-width="0.8" opacity="0.3"/>
 </svg>
 `;
 }

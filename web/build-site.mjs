@@ -95,7 +95,7 @@ async function main() {
 
   // ── 1. Launcher core files ────────────────────────────────────────────────
   for (const f of ['style.css', 'renderer.js', 'feedback.js', 'lobby-sdk.js',
-                   'leaderboard-sdk.js', 'games.json', 'changelog.json']) {
+                   'leaderboard-sdk.js', 'bonus-cover-popup.js', 'games.json', 'changelog.json']) {
     await copyFile(path.join(ROOT, f), path.join(SITE, f));
   }
   log('launcher core copied');

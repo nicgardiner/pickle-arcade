@@ -321,6 +321,9 @@
     // App info — client:'web' tags feedback + user-presence records
     getAppInfo: () => Promise.resolve({ version: SITE_VERSION, isDev: false, client: 'web' }),
 
+    // No native window here: null = "not handled", callers fall back to the page's Fullscreen API
+    setWindowFullscreen: () => Promise.resolve(null),
+
     // In the app this is an IPC hop to shell.openExternal (window.open would
     // just spawn another Electron window). In a browser tab window.open IS the
     // real thing. Callers only look at `.ok === false`, so report success.

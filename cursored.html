@@ -329,7 +329,8 @@
     <h1 class="title" style="font-size:40px;color:var(--teal-glow);text-shadow:0 0 30px rgba(47,214,196,.5),0 3px 0 #000;">Recycle Bin Emptied</h1>
     <p style="color:var(--bone-dim);margin:18px 0;font-size:14px;line-height:1.7;">You reached the bottom of the drive and purged the Kernel itself.<br>The desktop is clean. For now.</p>
     <div class="stats" style="justify-content:center;"><span>Purged <b id="winKills">0</b></span><span>Hoarded <b id="winGold">0</b></span></div>
-    <button class="btn" id="btnWinRetry" style="margin-top:14px;"><span class="k">↻</span> Descend again</button>
+    <button class="btn" id="btnWinOn" style="margin-top:14px;"><span class="k">▼</span> Keep descending</button>
+    <button class="btn" id="btnWinRetry" style="margin-top:14px;"><span class="k">↻</span> Start a new run</button>
   </div>
 </div>
 
@@ -977,6 +978,7 @@ function computeFloorTheme(f, isBoss){
 /* ───────────────────────── ENEMIES ───────────────────────── */
 // Boss variants — one is chosen at random on each boss floor. They differ in
 // name, glyph, colour, bulk, speed and contact damage so no two feel the same.
+const KERNEL_FLOOR = 12;   // third guardian: taking its stairs is the win (the run can carry on after)
 const bossVariants = [
   { name:"KERNEL.SYS",  glyph:"⊘", color:"#7b5fd4", hpMul:1.00, spdMul:1.00, dmg:1 }, // balanced
   { name:"BSOD.EXE",    glyph:"☠", color:"#3a6ad8", hpMul:1.35, spdMul:0.80, dmg:1 }, // tanky bruiser
@@ -1011,7 +1013,8 @@ function spawnEnemy(kind, x, y) {
     Object.assign(base, { hp: 12+f*1.5, maxHp:12+f*1.5, r:13, speed:170+f*3, dmg:1, gold:6+Math.floor(f*0.5), xp:2, color:"#2fd6c4" });
   } else if (kind === "boss") {
     // randomized boss: pick a variant so each boss floor plays differently
-    const v = bossVariants[Math.floor(Math.random()*bossVariants.length)];
+    // (the Kernel floor always holds KERNEL.SYS itself — it is the fight the win screen names)
+    const v = f === KERNEL_FLOOR ? bossVariants[0] : bossVariants[Math.floor(Math.random()*bossVariants.length)];
     const hp = Math.round((220 + f*55) * v.hpMul);
     Object.assign(base, { hp, maxHp:hp, r:46, speed:(38+f*2)*v.spdMul, dmg:1+v.dmg, gold:32+f*7, xp:12, color:v.color, boss:true, ring:0, variant:v });
   }
@@ -1860,6 +1863,7 @@ $("btnDescend").onclick = ()=>{ hideAll(); startFloor(game.floor+1); enterFullsc
 $("btnRetry").onclick = ()=> { enterFullscreen(); newRun(); };
 $("btnInvClose").onclick = ()=>{ hideAll(); state=State.PLAY; };
 $("btnWinRetry").onclick = ()=> newRun();
+$("btnWinOn").onclick = floorCleared;   // the descent is endless: on to the Cache and floor 13
 
 // cheat console wiring
 $("cheatFloor").oninput = ()=>{ $("cheatFloorV").textContent = $("cheatFloor").value; };
@@ -2165,7 +2169,7 @@ function update(dt) {
     door.t += dt;
     if (objective.complete && Math.hypot(pl.x-door.x, pl.y-door.y) < door.r + pl.r){
       atDoorPrompt = true;
-      if (keys["f"]){ keys["f"] = false; floorCleared(); }
+      if (keys["f"]){ keys["f"] = false; if (game.floor === KERNEL_FLOOR) winGame(); else floorCleared(); }
     }
   }
 

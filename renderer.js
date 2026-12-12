@@ -182,8 +182,20 @@ async function init() {
   allGames = loadedGames;
   // Normalize legacy "arcade" cover type → "minimalist" ("Arcade" is no longer a cover type)
   let _coverTypeMigrated = false;
+  const RETIRED_CLASSIC = {
+    volt_rush: 'default', touch_grass: 'default', vectordrome_v1: 'default', samewave: 'default',
+    alien_alps: 'default', 'floe-fighters': 'default', backrooms_maze: 'default',
+    derpy_bird_v43: 'default', void_assault_v2: 'default', game_2048: 'default',
+    hedgerows: 'bonus_patchwork', busy_byways: 'bonus_papertown', sandfall: 'bonus_well',
+    windward_isles: 'bonus_harbour', baseline: 'bonus_centercourt', 'coldmere_v1.0': 'bonus_moonlit',
+    poke_clash_v7: 'bonus_battleready', mountain_goat_climber_v2: 'bonus_starlit',
+  };
   allGames.forEach(g => {
     if (g.activeCoverType === 'arcade') { g.activeCoverType = 'minimalist'; _coverTypeMigrated = true; }
+    // The free "Night" covers became bonus covers (2026-12-09); scanBonusCovers re-locks if unearned.
+    if (g.activeCoverType === 'night') { g.activeCoverType = g.id === 'windward_isles' ? 'bonus_sunsetspire' : 'bonus_night'; _coverTypeMigrated = true; }
+    // Classic covers removed or turned into bonus covers (2026-12-10); scanBonusCovers re-locks if unearned.
+    if (g.activeCoverType === 'classic' && g.id in RETIRED_CLASSIC) { g.activeCoverType = RETIRED_CLASSIC[g.id]; _coverTypeMigrated = true; }
   });
   if (_coverTypeMigrated) { api.saveGames(allGames).catch(() => {}); }
   globalAchievementDefs = loadedGlobalAch || [];
@@ -209,11 +221,12 @@ async function init() {
   // (Busting all 26 with Date.now() on every launch was why covers
   // re-downloaded one by one on each start.)
   const wallStyle = localStorage.getItem('gl_cover_style');
-  if (wallStyle === 'default' || wallStyle === 'minimalist') {
+  // "bonus" is re-asserted too, so a cover unlocked (or re-locked) since last launch shows up.
+  if (wallStyle === 'default' || wallStyle === 'minimalist' || wallStyle === 'bonus') {
     for (const g of allGames) {
-      if (g.party === 'imported') continue; // no native default/minimalist covers exist for imported games
+      if (g.party === 'imported' && wallStyle !== 'bonus') continue; // no native default/minimalist covers exist for imported games
       try {
-        const r = await api.selectNativeCover(g.id, wallStyle);
+        const r = await api.selectNativeCover(g.id, wallCoverFor(g, wallStyle));
         if (typeof r === 'number') coverVersions[g.id] = r;
       } catch {}
     }
@@ -298,7 +311,11 @@ async function init() {
   updateCustomizePanelState();
   renderRecentlyPlayed();
   renderFavorites();
-  api.onAchievementToast(showAchievementToast);
+  api.onAchievementToast(data => {
+    showAchievementToast(data);
+    if (data) { invalidateAchCache(); scanBonusCovers(`${data.gameId}::${data.achievementId}`); }
+  });
+  scanBonusCovers(); // players who earned a bonus cover before it shipped
   api.onGameClosed((gameId, lsSnapshot) => {
     // Apply game's synced localStorage to launcher before reading stats
     if (lsSnapshot && typeof lsSnapshot === 'object') {
@@ -330,6 +347,7 @@ async function init() {
     if (/^gl_.+_achievements$/.test(key)) {
       invalidateAchCache();
       renderGrid();
+      scanBonusCovers();
     }
   });
 
@@ -1653,6 +1671,7 @@ function setupListeners() {
     NATIVE_COVER_ORDER.forEach(k => {
       if (files.includes(k)) entries.push({ id: k, name: NATIVE_COVER_NAMES[k] });
     });
+    entries.push(...bonusCoverEntries(game, files));
     (game.customCovers || []).forEach(cc => {
       if (NATIVE_COVER_NAMES[cc.id]) return;
       if (files.includes(cc.id)) entries.push({ id: cc.id, name: cc.name });
@@ -1675,11 +1694,11 @@ function setupListeners() {
     _ctxCoverEntries = entries;
     if (entries.length < 2) return;
     const game = allGames.find(g => g.id === gameId);
-    const active = (game && game.activeCoverType) || 'default';
+    const active = game ? shownCover(game) : 'default';
     _ctxCoverList.innerHTML = entries.map(e =>
-      `<button class="ctx-cover-row${e.id === active ? ' equipped' : ''}" data-variant="${e.id}">` +
-      `<span class="ctx-cover-name">${lbEsc(e.name)}</span>` +
-      `<span class="ctx-cover-tick">✓</span></button>`
+      `<button class="ctx-cover-row${e.id === active ? ' equipped' : ''}${e.locked ? ' locked' : ''}" data-variant="${e.id}"${e.locked ? ' aria-disabled="true"' : ''}>` +
+      `<span class="ctx-cover-name">${e.bonus ? bonusBadgeHtml(e) : ''}${lbEsc(e.name)}</span>` +
+      `<span class="ctx-cover-tick">${e.locked ? lockSvg() : '✓'}</span></button>`
     ).join('');
     _ctxCoverBtn.style.display = '';
     // The menu just got a row taller than it was when placed — re-clamp so it can't
@@ -1724,7 +1743,11 @@ function setupListeners() {
     const fallback = coverSrc(_ctxGameId + '.svg');
     img.onerror = () => { img.onerror = null; img.src = fallback; };
     img.src = coverSrc(_ctxGameId + '.' + variant + '.svg');
-    document.getElementById('ctx-cover-preview-name').textContent = entry ? entry.name : '';
+    document.getElementById('ctx-cover-preview-name').textContent = entry
+      ? (entry.locked ? `Unlock: ${entry.ach.icon || '🏆'} ${entry.ach.label}`
+        : entry.bonus ? `${entry.name} — ${entry.ach.icon || '🏆'} ${entry.ach.label}` : entry.name) : '';
+    _ctxCoverPrev.classList.toggle('locked', !!(entry && entry.locked));
+    document.getElementById('ctx-cover-preview-lock').innerHTML = entry && entry.locked ? lockSvg() : '';
     _ctxCoverPrev.classList.add('open');
     const menu = _ctxCoverMenu.getBoundingClientRect();
     const r = row.getBoundingClientRect();
@@ -1764,7 +1787,7 @@ function setupListeners() {
   _ctxCoverMenu.addEventListener('click', e => {
     e.stopPropagation();
     const row = e.target.closest('.ctx-cover-row');
-    if (!row) return;
+    if (!row || row.classList.contains('locked')) return;
     const gameId = _ctxGameId;
     closeCtxMenu();
     applyCtxCover(gameId, row.dataset.variant);
@@ -1774,10 +1797,11 @@ function setupListeners() {
   // cache-busting version and games.json stay consistent between the two.
   async function applyCtxCover(gameId, variantId) {
     const game = allGames.find(g => g.id === gameId);
-    if (!game || game.activeCoverType === variantId) return;
+    if (!game || shownCover(game) === variantId) return;
     try {
       const r = await api.selectNativeCover(gameId, variantId);
       game.activeCoverType = variantId;
+      exemptFromWall(gameId);
       if (typeof r === 'number') coverVersions[gameId] = r;
       await api.saveGames(allGames);
       renderGrid();
@@ -1907,7 +1931,7 @@ function setupListeners() {
   document.getElementById('modal-edit-btn').addEventListener('click', () => {
     if (editModeActive) return; // locked while editing the game
     const id = currentGameId;
-    if (id) { closeInfoModal(); openCoverModal(id); }
+    if (id) { closeInfoModal(); openCoverModal(id); coverReturnToCard = id; }
   });
 
   document.querySelectorAll('.modal-tab').forEach(tab => {
@@ -2638,15 +2662,42 @@ function renderAchievements(game) {
   const el = document.getElementById('tab-achievements');
   const defs = game.achievements || [];
   if (!defs.length) { el.innerHTML = '<div class="no-data">No achievements defined yet.</div>'; return; }
+  // Bonus covers are app-only (see Bonus covers below), so no badge on the site.
+  const bonus = IS_WEB ? [] : (game.bonusCovers || []);
   el.innerHTML = '<div class="ach-grid">' + defs.map(a => {
     const u = unlocked[a.id];
     const cls = u ? 'unlocked' : 'ach-locked';
     const date = u ? `<div class="ach-date">Unlocked ${new Date(u.unlockedAt).toLocaleDateString()}</div>` : '';
-    return `<div class="ach-card ${cls}">
+    const b = bonus.find(b => b.achievement === a.id);
+    const badge = b ? `<span class="bonus-badge ach-bonus" data-bonus="${lbEsc(b.id)}">🖼️</span>` : '';
+    return `<div class="ach-card ${cls}">${badge}
       <div class="ach-icon">${a.icon || '🏆'}</div>
       <div><div class="ach-label">${a.label}</div><div class="ach-desc">${a.desc}</div>${date}</div>
     </div>`;
   }).join('') + '</div>';
+  el.querySelectorAll('.ach-bonus').forEach(badge => {
+    const b = bonus.find(b => b.id === badge.dataset.bonus);
+    badge.onmouseenter = () => showAchBonusTip(badge, game, b, !!unlocked[b.achievement]);
+    badge.onmouseleave = () => { const t = document.getElementById('ach-bonus-tip'); if (t) t.style.display = 'none'; };
+  });
+}
+// Hover window beside an achievement's bonus-cover badge: the cover it unlocks
+// (greyed under a lock until earned). position:fixed so the tab's scroll box can't clip it.
+function showAchBonusTip(badge, game, b, has) {
+  let tip = document.getElementById('ach-bonus-tip');
+  if (!tip) { tip = document.createElement('div'); tip.id = 'ach-bonus-tip'; document.body.appendChild(tip); }
+  const v = coverVersions[game.id] || '';
+  tip.className = has ? '' : 'locked';
+  tip.innerHTML = `<div class="abt-art"><img src="${coverSrc(game.id + '.' + b.id + '.svg')}?v=${v}" alt="">`
+    + (has ? '' : `<span class="abt-lock">${lockSvg()}</span>`) + `</div>`
+    + `<div class="abt-name">${lbEsc(b.name)}</div>`
+    + `<div class="abt-sub">${has ? '✓ Bonus cover unlocked' : 'Unlocks this bonus cover'}</div>`;
+  tip.style.display = 'block';
+  const r = badge.getBoundingClientRect(), w = tip.offsetWidth, h = tip.offsetHeight;
+  let x = r.right + 10;
+  if (x + w > innerWidth - 8) x = r.left - w - 10;
+  tip.style.left = Math.max(8, x) + 'px';
+  tip.style.top = Math.max(8, Math.min(innerHeight - h - 8, r.top + r.height / 2 - h / 2)) + 'px';
 }
 
 // ── Leaderboard tab ───────────────────────────────────────────
@@ -3286,7 +3337,7 @@ const COVER_CFG_DEFAULTS = {
   showTitle: true, titleFont: 'Arial Black', titleSize: 0, titleUppercase: true,
   titleShadow: true, titleShade: true, titleLetterSpacing: 3, imageDataUrl: null,
 };
-const NATIVE_COVER_NAMES = { default: 'Default', classic: 'Classic', minimalist: 'Minimalist', night: 'Night' };
+const NATIVE_COVER_NAMES = { default: 'Default', classic: 'Classic', minimalist: 'Minimalist' };
 // Display order for the built-in covers in the "Choose Cover" list: Default, then
 // Minimalist, then everything else native (Classic, plus any future built-ins).
 // Custom covers are appended after these — see buildCoverListEntries().
@@ -3294,8 +3345,104 @@ const NATIVE_COVER_ORDER = ['default', 'minimalist'].concat(
   Object.keys(NATIVE_COVER_NAMES).filter(k => k !== 'default' && k !== 'minimalist')
 );
 
+// ── Bonus covers ───────────────────────────────────────────────
+// games.json `bonusCovers: [{ id: 'bonus_<slug>', name, achievement }]`, art at
+// covers/<gameId>.<id>.svg. Unlocked iff gl_<gameId>_achievements has the
+// achievement. Listed after the natives; locked ones can't be equipped.
+// App-only: the website has no cover picker and never runs the unlock popup.
+function bonusCoverAch(game, b) {
+  return (game.achievements || []).find(a => a.id === b.achievement)
+    || { id: b.achievement, label: b.achievement, desc: '', icon: '🏆' };
+}
+function bonusCoverEntries(game, files) {
+  const unlocked = readAchievements(game.id);
+  return (game.bonusCovers || []).filter(b => files.includes(b.id)).map(b => ({
+    id: b.id, name: b.name, builtin: true, bonus: true,
+    locked: !unlocked[b.achievement], ach: bonusCoverAch(game, b),
+  }));
+}
+const lockSvg = () => (window.BonusCoverPopup && window.BonusCoverPopup.LOCK_SVG) || '🔒';
+function bonusBadgeHtml(e) {
+  return `<span class="bonus-badge" title="Bonus cover: ${lbEsc(e.ach.label)}">${lbEsc(e.ach.icon || '🏆')}</span>`;
+}
+
+// Launcher unlock popup. gl_bonus_covers_seen = { "<gameId>::<id>": shownAtMs }.
+// `justUnlocked` ("<gameId>::<achId>") covers the achievement-toast racing the
+// storage sync that carries the same unlock.
+let _bonusQueue = [];
+let _bonusShowing = false;
+function scanBonusCovers(justUnlocked) {
+  if (IS_WEB || !window.BonusCoverPopup) return;
+  let seen = {};
+  try { seen = JSON.parse(localStorage.getItem('gl_bonus_covers_seen') || '{}') || {}; } catch {}
+  for (const g of allGames) {
+    if (!Array.isArray(g.bonusCovers)) continue;
+    const unlocked = readAchievements(g.id);
+    for (const b of g.bonusCovers) {
+      const key = `${g.id}::${b.id}`;
+      const has = unlocked[b.achievement] || justUnlocked === `${g.id}::${b.achievement}`;
+      if (has && !seen[key] && !_bonusQueue.some(q => q.key === key)) _bonusQueue.push({ key, game: g, b });
+      // Re-lock: achievement gone (stats reset, profile copy) but the cover is still equipped.
+      if (!has && g.activeCoverType === b.id) relockBonusCover(g);
+    }
+  }
+  pumpBonusQueue();
+}
+async function relockBonusCover(game) {
+  try {
+    const r = await api.selectNativeCover(game.id, 'default');
+    game.activeCoverType = 'default';
+    if (typeof r === 'number') coverVersions[game.id] = r;
+    await api.saveGames(allGames);
+    renderGrid(); renderRecentlyPlayed(); renderFavorites();
+  } catch {}
+}
+function pumpBonusQueue() {
+  if (_bonusShowing || !_bonusQueue.length) return;
+  // Wait until the launcher is actually in front of the player.
+  if (document.hidden || !document.hasFocus()) {
+    if (!pumpBonusQueue._armed) {
+      pumpBonusQueue._armed = true;
+      const go = () => { pumpBonusQueue._armed = false; window.removeEventListener('focus', go);
+        document.removeEventListener('visibilitychange', go); setTimeout(pumpBonusQueue, 400); };
+      window.addEventListener('focus', go);
+      document.addEventListener('visibilitychange', go);
+    }
+    return;
+  }
+  const { key, game, b } = _bonusQueue.shift();
+  let seen = {};
+  try { seen = JSON.parse(localStorage.getItem('gl_bonus_covers_seen') || '{}') || {}; } catch {}
+  seen[key] = Date.now();
+  persistKey('gl_bonus_covers_seen', JSON.stringify(seen));
+  const ach = bonusCoverAch(game, b);
+  _bonusShowing = true;
+  const done = () => { _bonusShowing = false; setTimeout(pumpBonusQueue, 500); };
+  window.BonusCoverPopup.show({
+    name: b.name, icon: ach.icon, achLabel: ach.label,
+    img: coverSrc(`${game.id}.${b.id}.svg`) + `?v=${Date.now()}`,
+    buttons: [
+      { label: 'Later', onClick: done },
+      { label: 'Equip now', primary: true, onClick: async () => {
+        try {
+          const r = await api.selectNativeCover(game.id, b.id);
+          game.activeCoverType = b.id;
+          exemptFromWall(game.id);
+          if (typeof r === 'number') coverVersions[game.id] = r;
+          await api.saveGames(allGames);
+          renderGrid(); renderRecentlyPlayed(); renderFavorites();
+          SFX.success();
+        } catch {}
+        done();
+      } },
+    ],
+  });
+}
+
+let coverReturnToCard = null; // gameId whose card opened the cover modal, if any
 function openCoverModal(gameId) {
   coverGameId = gameId;
+  coverReturnToCard = null;
   // '__new__' sentinel: designing a cover for a game being imported (not yet in allGames).
   // This opens the designer directly (no list) — the cover is committed on import.
   if (gameId === '__new__') {
@@ -3357,7 +3504,7 @@ async function openCoverListView(game) {
   document.getElementById('cover-restore').style.display = 'none';
 
   await buildCoverListEntries(game);
-  const active = game.activeCoverType;
+  const active = shownCover(game);
   coverListSelected = coverListEntries.some(e => e.id === active)
     ? active
     : (coverListEntries[0] && coverListEntries[0].id) || null;
@@ -3388,6 +3535,7 @@ async function buildCoverListEntries(game) {
   NATIVE_COVER_ORDER.forEach(k => {
     if (variantFiles.includes(k)) entries.push({ id: k, name: NATIVE_COVER_NAMES[k], builtin: true });
   });
+  entries.push(...bonusCoverEntries(game, variantFiles));
   // Custom covers (from metadata, only those whose files exist on disk)
   (game.customCovers || []).forEach(cc => {
     if (NATIVE_COVER_NAMES[cc.id]) return; // native variant already listed above (e.g. a stale "classic" metadata entry)
@@ -3414,7 +3562,7 @@ function renderCoverList(game) {
   const canDelete = coverListEntries.length > 1; // never delete the only remaining cover
   list.innerHTML = coverListEntries.map(e => {
     const sel = e.id === coverListSelected ? ' selected' : '';
-    const isActiveCover = e.id === game.activeCoverType;
+    const isActiveCover = e.id === shownCover(game);
     const activeMark = isActiveCover ? '<span class="cv-list-active" title="Currently active">✓</span>' : '';
     // The equipped cover can't be deleted — show a greyed-out button with an explanatory tooltip.
     const del = (!e.builtin && canDelete)
@@ -3422,9 +3570,10 @@ function renderCoverList(game) {
           ? `<button class="cv-list-del disabled" data-del="${e.id}" title="You can't delete your currently equipped cover">🗑️</button>`
           : `<button class="cv-list-del" data-del="${e.id}" title="Delete cover">🗑️</button>`)
       : '';
-    return `<div class="cv-list-row${sel}" data-variant="${e.id}">`
-      + `<span class="cv-list-name">${e.name}</span>`
-      + `<span class="cv-list-right">${activeMark}${del}</span>`
+    const lock = e.locked ? '<span class="cv-list-lock" title="Locked">' + lockSvg() + '</span>' : '';
+    return `<div class="cv-list-row${sel}${e.locked ? ' locked' : ''}" data-variant="${e.id}">`
+      + `<span class="cv-list-name">${e.bonus ? bonusBadgeHtml(e) : ''}${e.name}</span>`
+      + `<span class="cv-list-right">${lock}${activeMark}${del}</span>`
       + `</div>`;
   }).join('');
 }
@@ -3436,9 +3585,20 @@ function selectCoverListItem(variantId, game) {
   );
   const v = Date.now();
   const entry = coverListEntries.find(e => e.id === variantId);
+  const locked = !!(entry && entry.locked);
+  document.getElementById('cover-choose').disabled = locked;
+  const label = document.getElementById('cover-preview-label');
+  if (locked) {
+    // Locked bonus cover: never the full-size art, just a small grey thumbnail under a big lock.
+    document.getElementById('cover-original-img').innerHTML =
+      `<div class="cv-locked"><img src="${coverSrc(game.id + '.' + variantId + '.svg')}?v=${v}" alt=""><span class="cv-locked-lock">${lockSvg()}</span></div>`;
+    label.innerHTML = `<b>${lbEsc(entry.name)}</b><div class="cv-locked-req">Unlock: ${lbEsc(entry.ach.icon || '🏆')} ${lbEsc(entry.ach.label)}${entry.ach.desc ? ' — ' + lbEsc(entry.ach.desc) : ''}</div>`;
+    return;
+  }
   document.getElementById('cover-original-img').innerHTML =
     `<img src="${coverSrc(game.id + '.' + variantId + '.svg')}?v=${v}" alt="${entry ? entry.name : ''}" onerror="this.src='${coverSrc(game.id + '.svg')}?v=${v}'">`;
-  document.getElementById('cover-preview-label').textContent = entry ? entry.name : 'Cover';
+  label.textContent = entry ? entry.name : 'Cover';
+  if (entry && entry.bonus) label.innerHTML = `<b>${lbEsc(entry.name)}</b><div class="cv-locked-req">Unlocked by: ${lbEsc(entry.ach.icon || '🏆')} ${lbEsc(entry.ach.label)}</div>`;
 }
 
 // "Choose Cover" — commit the highlighted variant as the active cover and close.
@@ -3446,8 +3606,10 @@ async function confirmCoverChoice() {
   if (!coverGameId || !coverListSelected) return;
   const game = allGames.find(g => g.id === coverGameId);
   if (!game) return;
+  if ((coverListEntries.find(e => e.id === coverListSelected) || {}).locked) return;
   const r = await api.selectNativeCover(coverGameId, coverListSelected); // copies variant → active .svg
   game.activeCoverType = coverListSelected;
+  exemptFromWall(coverGameId);
   if (typeof r === 'number') coverVersions[coverGameId] = r; // 'unchanged' = already showing this art; keep the cached URL
   await api.saveGames(allGames);
   renderGrid();
@@ -3507,6 +3669,10 @@ function closeCoverModal() {
   document.getElementById('emoji-panel').style.display = 'none';
   const da = document.getElementById('cv-designer-actions');
   if (da) da.style.display = 'none';
+  // Opened from a game card's Customize Cover button → land back on that card.
+  const back = coverReturnToCard;
+  coverReturnToCard = null;
+  if (back) openInfoModal(back);
 }
 
 function renderCoverPreview() {
@@ -3576,6 +3742,7 @@ async function restoreDefaultCover() {
   const r = await api.selectNativeCover(coverGameId, 'default');
   const game = allGames.find(function(g) { return g.id === coverGameId; });
   if (game) game.activeCoverType = 'default';
+  exemptFromWall(coverGameId);
   if (typeof r === 'number') coverVersions[coverGameId] = r;
   await api.saveGames(allGames);
   renderGrid();
@@ -3587,11 +3754,13 @@ async function restoreDefaultCover() {
 function updateCustomizePanelState() {
   // Unset/empty defaults to "preferred": the natural state where every game
   // shows its own stored cover.
-  const saved = localStorage.getItem('gl_cover_style') || 'preferred';
+  // A hand-picked cover that breaks the wall style → no style is highlighted.
+  const saved = wallExempt().length ? null : (localStorage.getItem('gl_cover_style') || 'preferred');
   const prefBtn = document.getElementById('cust-opt-preferred');
   if (prefBtn) prefBtn.classList.toggle('active', saved === 'preferred');
   document.getElementById('cust-opt-default').classList.toggle('active', saved === 'default');
   document.getElementById('cust-opt-minimalist').classList.toggle('active', saved === 'minimalist');
+  document.getElementById('cust-opt-bonus').classList.toggle('active', saved === 'bonus');
 
   const sz = localStorage.getItem('gl_card_size') || 'md';
   ['sm','md','lg'].forEach(s => {
@@ -3813,33 +3982,64 @@ function onPlayerNameInput(value) {
   }, 600);
 }
 
+// The cover a wall style shows for one game. "preferred" = the game's own pick
+// (imported games included); "bonus" = its newest unlocked bonus cover, else whatever
+// the style picked before Bonus would show (gl_cover_bonus_base: preferred/default/minimalist).
+// A game the player picked a cover for by hand (cover menu / right-click) since the
+// wall style was last set is exempt: its own pick shows (gl_cover_wall_exempt = [ids]).
+function wallExempt() {
+  try { return JSON.parse(localStorage.getItem('gl_cover_wall_exempt') || '[]') || []; } catch { return []; }
+}
+function wallCoverFor(g, style) {
+  const pref = g.activeCoverType || 'default';
+  if (wallExempt().includes(g.id)) return pref;
+  if (style === 'bonus') {
+    const unlocked = readAchievements(g.id);
+    const b = (g.bonusCovers || []).filter(b => unlocked[b.achievement]).pop();
+    if (b) return b.id;
+    const base = localStorage.getItem('gl_cover_bonus_base');
+    style = (base === 'default' || base === 'minimalist') && g.party !== 'imported' ? base : 'preferred';
+  }
+  if (g.party === 'imported') return pref;   // no native default/minimalist art
+  return style === 'preferred' ? pref : style;
+}
+// The cover the card is actually showing right now (what the menus mark as equipped).
+function shownCover(g) {
+  return wallCoverFor(g, localStorage.getItem('gl_cover_style') || 'preferred');
+}
+// A hand-picked cover beats the wall style from now on (until a style is chosen again).
+// Exempt only while the pick differs from what the wall style would show, so the
+// list = games that break the style (drives the Customize highlight).
+function exemptFromWall(gameId) {
+  const style = localStorage.getItem('gl_cover_style');
+  if (!style || style === 'preferred') return;
+  const g = allGames.find(x => x.id === gameId);
+  const ex = wallExempt().filter(id => id !== gameId);
+  persistKey('gl_cover_wall_exempt', JSON.stringify(ex));
+  if (g && wallCoverFor(g, style) !== (g.activeCoverType || 'default')) persistKey('gl_cover_wall_exempt', JSON.stringify(ex.concat(gameId)));
+  updateCustomizePanelState();
+}
+
 async function setAllCovers(style) {
+  const prev = localStorage.getItem('gl_cover_style') || 'preferred';
+  if (style === 'bonus' && prev !== 'bonus') persistKey('gl_cover_bonus_base', prev);
   persistKey('gl_cover_style', style);
+  persistKey('gl_cover_wall_exempt', '[]');   // a new wall style applies to every game again
   // Only covers whose file actually changes get a new ?v= (selectNativeCover
   // returns the rewritten file's mtime, or 'unchanged'). Re-pressing the
   // active style, or games already displaying the target art, keep their
   // stable URL → served from the covers:// cache instantly instead of
   // re-fetching all 26 files. Changed covers bust to the new mtime, which is
   // the same version listCovers reports next launch → still cached then.
+  // Every style changes the *displayed* cover only. We deliberately do NOT touch
+  // g.activeCoverType or save games.json, so each game's stored pick survives —
+  // clicking "Preferred" puts everything back.
   for (const g of allGames) {
-    if (style === 'preferred') {
-      // Restore every game to the cover it individually stores. Imported games
-      // count too — their preferred cover is whatever activeCoverType holds.
-      const pref = g.activeCoverType || 'default';
-      try {
-        const r = await window.electronAPI.selectNativeCover(g.id, pref);
-        if (typeof r === 'number') coverVersions[g.id] = r;
-      } catch {}
-    } else {
-      // Apply a native style to the *displayed* cover only. We deliberately do
-      // NOT touch g.activeCoverType or save games.json, so each game's stored
-      // pick survives — clicking "Preferred" puts everything back.
-      if (g.party === 'imported') continue; // imported games have no native default/minimalist cover
-      try {
-        const r = await window.electronAPI.selectNativeCover(g.id, style);
-        if (typeof r === 'number') coverVersions[g.id] = r;
-      } catch {}
-    }
+    if (g.party === 'imported' && (style === 'default' || style === 'minimalist')) continue; // no native default/minimalist cover
+    try {
+      const r = await window.electronAPI.selectNativeCover(g.id, wallCoverFor(g, style));
+      if (typeof r === 'number') coverVersions[g.id] = r;
+    } catch {}
   }
   renderGrid();
   renderRecentlyPlayed();

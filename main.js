@@ -268,6 +268,15 @@ try {
     }
     man[f] = bh; manDirty = true;
   }
+  // A cover dropped from the bundle (e.g. a variant turned into a bonus cover) would
+  // otherwise linger in userData and still list in the picker. The manifest only
+  // names files that came from the bundle, so user art is never touched here.
+  const bundled = new Set(fs.readdirSync(COVERS_DIR));
+  for (const f of Object.keys(man)) {
+    if (bundled.has(f)) continue;
+    try { fs.rmSync(path.join(USER_COVERS_DIR, f), { force: true }); } catch {}
+    delete man[f]; manDirty = true;
+  }
   if (manDirty) { try { fs.writeFileSync(MANIFEST, JSON.stringify(man, null, 1)); } catch {} }
   // Invariant + self-heal: a game on a built-in variant must have its active
   // `<id>.svg` byte-equal to that variant. Repairs stale variants after a
@@ -764,6 +773,16 @@ ipcMain.handle('get-app-info', () => {
   };
 });
 
+// ── IPC: the caller's own window fullscreen. Game windows open natively fullscreen, which the page's
+// Fullscreen API can neither see nor leave, so a game's Fullscreen setting goes through here.
+// want: true/false sets it, anything else only reads. Returns the state after.
+ipcMain.handle('window-fullscreen', (e, want) => {
+  const w = BrowserWindow.fromWebContents(e.sender);
+  if (!w || w.isDestroyed()) return null;
+  if (typeof want === 'boolean') w.setFullScreen(want);
+  return w.isFullScreen();
+});
+
 // ── IPC: Open a URL in the user's default browser (http(s) only) ──
 ipcMain.handle('open-external', async (_, url) => {
   try {
@@ -1135,7 +1154,45 @@ ipcMain.on('achievement-unlocked', (event, gameId, achievementId) => {
   if (launcherWin && !launcherWin.isDestroyed()) {
     launcherWin.webContents.send('achievement-toast', { gameId, achievementId });
   }
+  showBonusCoverInGame(event.sender, gameId, achievementId);
 });
+
+// Bonus covers (games.json `bonusCovers`): when a game window unlocks the
+// achievement a bonus cover is tied to, pop the "BONUS COVER UNLOCKED" card in
+// THAT window. bonus-cover-popup.js runs in its own isolated world (not the
+// game's, not the preload's), with the SVG inlined as a data: URL so the game
+// window needs no covers:// access. Only for the sender's own game.
+const BONUS_POPUP_WORLD = 1501;
+function showBonusCoverInGame(wc, gameId, achievementId) {
+  if (gameIdOf(wc) !== gameId) return;
+  try {
+    const gd = JSON.parse(fs.readFileSync(GAMES_JSON, 'utf8'));
+    const g = (Array.isArray(gd) ? gd : (gd.games || [])).find(x => x.id === gameId);
+    const ach = g && (g.achievements || []).find(a => a.id === achievementId);
+    const covers = ((g && g.bonusCovers) || []).filter(b => b.achievement === achievementId);
+    if (!covers.length) return;
+    const popupSrc = fs.readFileSync(path.join(__dirname, 'bonus-cover-popup.js'), 'utf8');
+    covers.forEach((b, i) => {
+      let svg = null;
+      for (const dir of [USER_COVERS_DIR, COVERS_DIR]) {
+        try { svg = fs.readFileSync(path.join(dir, `${gameId}.${b.id}.svg`), 'utf8'); break; } catch {}
+      }
+      if (!svg) return;
+      const opts = {
+        name: b.name, icon: (ach && ach.icon) || '🏆', achLabel: (ach && ach.label) || achievementId,
+        img: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg),
+        note: 'Equip it in the launcher · click to continue', autoCloseMs: 6500,
+      };
+      // ~1.2 s after the achievement toast so that lands first; stagger multiples.
+      setTimeout(() => {
+        if (wc.isDestroyed()) return;
+        wc.executeJavaScriptInIsolatedWorld(BONUS_POPUP_WORLD, [{
+          code: `${popupSrc}\n;window.BonusCoverPopup.show(${JSON.stringify(opts)});void 0;`,
+        }]).catch(() => {});
+      }, 1200 + i * 7000);
+    });
+  } catch {}
+}
 
 // ── IPC: Sync game localStorage → launcher localStorage ────────
 // Game windows have a separate localStorage origin from the launcher.

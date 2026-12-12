@@ -15330,167 +15330,249 @@ function vtPulse(T) {
   return Math.exp(-(T - VT_HEART[lo]) * 7);
 }
 
-// ---- voidtrip/angel.js
-// VOID TRIP — the kind angel who appears in the light and becomes the Sun.
-// Plain script: build.mjs inlines it into the game's module scope. One top-level name.
-// angelSVG(mouthOpen) → an 800×1000 SVG string on a transparent background, rasterised by the
-// game through new Image() + a data: URL. The two variants differ ONLY in the mouth group, so
-// swapping them per word reads as talking. Head centre ≈ (400,340); everything below y≈760
-// dissolves through the angM mask and is fully transparent by y≈985.
-function angelSVG(mouthOpen) {
-  const r1 = (n) => Math.round(n * 10) / 10, r2 = (n) => Math.round(n * 100) / 100;
-  const bz = (p, t) => {
-    const u = 1 - t, a = u * u * u, b = 3 * u * u * t, c = 3 * u * t * t, d = t * t * t;
-    return [a * p[0] + b * p[2] + c * p[4] + d * p[6], a * p[1] + b * p[3] + c * p[5] + d * p[7]];
-  };
-  const MIR = 'matrix(-1 0 0 1 800 0)';
-  // soft cloud lobes, mirrored about x=400 ([cx,cy,r] given for the left half / the centre)
-  const puffs = (list, dy, dr) => list.map(([x, y, r]) => {
-    const c = (cx) => '<circle cx="' + r1(cx) + '" cy="' + r1(y + dy) + '" r="' + r1(r + dr) + '"/>';
-    return x === 400 ? c(400) : c(x) + c(800 - x);
-  }).join('');
+// ---- voidtrip/seraph.js
+// VOID TRIP — the angel, as abstract light. No drawing: particles of light stream along the feathers
+// of a pair of vast wings and up a robe of light, each trailing a long, soft ribbon of where it has
+// been. It is wholly a function of trip time T, so it costs no state and scrubs exactly. Phases:
+//   ANGEL  — the particles spiral out of the heart of the light and the wings unfurl outward
+//   SPEAK  — each syllable of VT_WORDS sends a ripple of brightness out from the heart
+//   GLOW   — everything brightens toward white
+//   BECOME — every particle swirls up into the Sun (the ribbons become spiral comet trails)
+// Two draws share place(): soft points, and ribbons (RIBBON define): RIB_N samples of the particle's
+// own path over the last VT_SERAPH_LAG s, widened in screen space and tapered to the tail.
+// Plain script: build.mjs inlines it into the game's module scope. Needs THREE, VT, VT_WORDS and,
+// at call time, VT_D / VT_HV (visuals.js). Coordinates: p units (screen height = 1), z toward you.
 
-  // ---- wing (left; the right one is a mirrored <use>). Feathers hang from the BONE curve
-  // toward the outline TIP; each row stops k of the way there, so the shorter front rows lay
-  // over the bases of the longer ones behind.
-  const BONE = [345, 470, 322, 300, 240, 195, 140, 212];
-  const TIP = [335, 820, 170, 870, 34, 650, 74, 300];
-  const row = (n, k, w, t0, min) => {
-    let s = '';
-    for (let i = n - 1; i >= 0; i--) {
-      const t = t0 + (1 - t0) * i / (n - 1), b = bz(BONE, t), q = bz(TIP, t);
-      const dx = (q[0] - b[0]) * k, dy = (q[1] - b[1]) * k, j = 1 + 0.045 * Math.sin(i * 2.7 + k * 9);
-      const L = Math.max(min, Math.hypot(dx, dy)) * j, a = Math.atan2(dy, dx) * 180 / Math.PI;
-      s += '<use href="#angF" transform="translate(' + r1(b[0]) + ' ' + r1(b[1]) + ') rotate(' + r1(a) +
-        ') scale(' + r2(L / 100) + ' ' + r2(w / 2) + ')"/>';
+const VT_SERAPH_LAG = 2.4;   // ribbon trail length, seconds of flow
+// syllable onsets of the spoken quote (the old angel's mouth timing): one per vowel group, 0.15 s apart
+const VT_SYL_ON = VT_WORDS.flatMap(([t, w]) => {
+  const lw = w.toLowerCase();
+  const n = Math.max(1, (lw.match(/[aeiouy]+/g) || []).length - (/[^aeiou]e[.,]?$/.test(lw) ? 1 : 0));
+  return Array.from({ length: n }, (_, i) => t + i * 0.15);
+});
+
+function vtMakeSeraph() {
+  const f = (n) => n.toFixed(4);
+  const GLSL = `
+    attribute vec4 aA;      // kind, strand u, side, length (feathers) / spare
+    attribute vec4 aB;      // randoms
+    attribute float aEnd;   // ribbons: 0 head … 1 tail
+    uniform float uT, uPx, uHV, uD, uLag;
+    uniform vec4 uSyl;      // the last four syllable onsets
+    uniform vec2 uSun;      // the Sun it becomes (p units)
+    varying vec3 vCol; varying float vA, vStar;
+    const float PI = 3.14159265;
+    const vec2 HEART = vec2(0.0, 0.08), SH = vec2(0.03, 0.115);
+    vec2 bez(vec2 a, vec2 b, vec2 c, vec2 d, float t) { float u = 1.0 - t; return u*u*u*a + 3.0*u*u*t*b + 3.0*u*t*t*c + t*t*t*d; }
+    vec2 rot2(vec2 p, float a) { float c = cos(a), s = sin(a); return vec2(c*p.x - s*p.y, s*p.x + c*p.y); }
+    float h11(float n) { return fract(sin(n * 91.345 + 47.2) * 43758.5453); }
+
+    // the figure fully formed at time t: position (p units, z toward you), brightness, colour
+    void figure(float t, out vec3 P, out float E, out vec3 C) {
+      float kind = aA.x, s = aA.z;
+      vec3 warm = vec3(1.0, 0.86, 0.62), gold = vec3(1.0, 0.66, 0.30), pale = vec3(0.78, 0.86, 1.0), rose = vec3(1.0, 0.72, 0.86);
+      if (kind < 1.5) {
+        // ---- a feather (kind 0) or the wing's leading edge (kind 1). Built for the right wing, mirrored by s.
+        float beat = 0.045 * sin(t * 0.85) + 0.02 * sin(t * 1.9 + 1.0);
+        float u = aA.y;
+        vec2 root = bez(SH, vec2(0.09, 0.30), vec2(0.29, 0.43), vec2(0.50, 0.40), u);
+        if (kind > 0.5) {
+          float a = fract(aB.x + t * 0.08);
+          root = bez(SH, vec2(0.09, 0.30), vec2(0.29, 0.43), vec2(0.50, 0.40), a);
+          vec2 q = SH + rot2(root - SH, -beat * a) + (aB.zw - 0.5) * 0.007;
+          P = vec3(q, 0.0); E = 1.25 * smoothstep(0.0, 0.1, a) * (1.0 - smoothstep(0.85, 1.0, a));
+          C = mix(warm * 1.3, gold, a);
+        } else {
+          vec2 tip = bez(vec2(0.07, -0.30), vec2(0.33, -0.37), vec2(0.80, -0.12), vec2(0.86, 0.28), u);
+          tip = root + (tip - root) * aA.w;
+          float a = fract(aB.x + t * (0.11 + 0.08 * aB.y));
+          vec2 d = tip - root; float L = length(d); vec2 dir = d / L, n = vec2(dir.y, -dir.x);
+          vec2 c = root + d * a + n * L * (0.32 * a * (1.0 - a) + 0.06 * sin(a * 7.0 - t * 1.4 + u * 6.0) * a);   // bowed, and a slow wave runs down it
+          float o = aB.z * 2.0 - 1.0; o = sign(o) * pow(abs(o), 1.7);    // denser along the shaft
+          float w = (0.004 + 0.024 * sin(PI * min(a * 1.1, 1.0))) * (0.55 + 0.45 * aA.w);
+          vec2 q = c + n * o * w + dir * abs(o) * w * 1.4;               // barbs sweep toward the tip
+          q = SH + rot2(q - SH, -beat * (0.4 + 0.6 * u));
+          float rr = length(q - SH);
+          P = vec3(q, 0.07 * rr * rr * 3.0);                             // the wings curve round you
+          E = smoothstep(0.0, 0.12, a) * (1.0 - smoothstep(0.7, 1.0, a)) * (0.45 + 0.55 * exp(-abs(o) * 9.0));
+          E *= 1.7 * (0.75 + 0.25 * aA.w);
+          C = mix(warm * 1.15, gold, smoothstep(0.0, 0.55, a));
+          C = mix(C, mix(pale, rose, 0.5 + 0.5 * sin(u * 7.0 + t * 0.4)) * 1.1, smoothstep(0.35, 0.95, a) * (0.55 + 0.4 * u));
+        }
+        P.x *= s;
+      } else if (kind < 3.5) {
+        // ---- the robe: light rising up a tall, softly flaring figure
+        float a = fract(aB.x + t * 0.13);
+        float y = mix(-0.40, 0.165, a);
+        float w = mix(0.125, 0.026, pow(a, 0.55)) * (1.0 + 0.06 * sin(y * 24.0 - t * 1.3));
+        float side = aB.y * 2.0 - 1.0;
+        float x = sign(side) * w * pow(abs(side), 0.45) + 0.006 * sin(y * 40.0 + t * 2.0 + aB.z * 6.0);
+        P = vec3(x, y, (aB.w - 0.5) * w * 0.6);
+        E = 1.1 * smoothstep(0.0, 0.35, a) * (1.0 - smoothstep(0.92, 1.0, a)) * (0.4 + 0.6 * pow(abs(side), 2.0));
+        C = mix(gold, warm * 1.2, a);
+      } else {
+        // ---- dust: slow orbits of glints around the light, twinkling
+        float r = 0.08 + pow(aB.y, 0.7) * 0.85;
+        float ph = aB.x * 2.0 * PI + t * 0.06 / (r + 0.15) * (aB.z > 0.5 ? 1.0 : 0.8);
+        P = vec3(cos(ph) * r * 1.25, sin(ph) * r * 0.62 + 0.04, (aB.w - 0.5) * 0.4);
+        E = 0.25 + 1.6 * pow(0.5 + 0.5 * sin(t * (1.5 + 3.0 * aB.z) + aB.w * 40.0), 12.0);
+        C = mix(warm, pale, aB.z);
+      }
     }
-    return s;
+
+    // the whole pipeline at time t → clip position, colour, alpha; eb (the BECOME swirl) and the
+    // perspective scale come back for the callers' sizing
+    vec4 place(float t, out vec3 C, out float A, out float eb, out float persp) {
+      vec3 P; float E;
+      figure(t, P, E, C);
+      float kind = aA.x;
+      if (kind < 4.5) P = vec3(HEART + (P.xy - HEART) * 0.8, P.z * 0.8);
+      float dist = length(P.xy - HEART);
+      float order = clamp(dist / 0.75, 0.0, 1.0);
+      // ---- ANGEL: spiral out of the heart, the wings unfurling outward
+      float tf = ${f(VT.ANGEL)} + 0.3 + order * 2.4 + aB.w * 0.5;
+      float ei = smoothstep(tf - 2.0, tf, t);
+      vec3 start = vec3(HEART + (aB.yz - 0.5) * 0.025, 0.0);
+      P = mix(start, P, ei);
+      float spin = (1.0 - ei) * (1.0 - ei) * (1.3 + 1.0 * aB.y) * (aA.z == 0.0 ? 1.0 : aA.z);
+      P.xy = HEART + rot2(P.xy - HEART, spin);
+      A = E * pow(ei, 0.7) * (1.0 + 1.5 * sin(PI * ei) * step(4.5, kind));
+      // ---- SPEAK: each syllable rings out from the heart through the whole figure
+      vec4 age = t - uSyl - dist * 1.1;
+      vec4 ring = exp(-max(age, 0.0) * 4.5) * step(0.0, age) * step(1.0, uSyl);
+      float speak = dot(ring, vec4(1.0));
+      A *= 1.0 + 1.3 * speak;
+      C = mix(C, vec3(1.0, 0.95, 0.85) * 1.4, min(speak, 1.0) * 0.5);
+      // ---- GLOW: brighter and whiter
+      float g = smoothstep(${f(VT.GLOW)}, ${f(VT.BECOME + 0.2)}, t);
+      A *= 1.0 + 0.9 * g; C = mix(C, vec3(1.0, 0.94, 0.82) * 1.3, g * 0.6);
+      // the whole being drifts and turns slowly in depth
+      float yaw = 0.2 * sin(t * 0.29 + 0.4);
+      P.xz = vec2(P.x * cos(yaw) - P.z * sin(yaw), P.x * sin(yaw) + P.z * cos(yaw));
+      P.y += 0.008 * sin(t * 1.1);
+      // ---- BECOME: swirl up into the Sun
+      float tb = ${f(VT.BECOME)} + aB.y * 1.5 + (1.0 - order) * 0.35;
+      eb = smoothstep(tb, tb + 1.7, t);
+      float ang = eb * (5.0 + 5.0 * aB.z) + aB.w * 2.0 * PI;
+      P = mix(P, vec3(uSun, 0.0), eb * eb * (3.0 - 2.0 * eb));
+      P.xy += vec2(cos(ang), sin(ang)) * sin(PI * eb) * (0.015 + 0.07 * aB.x);
+      C = mix(C, vec3(1.0, 0.82, 0.5) * 1.6, eb);
+      A *= (1.0 + 0.4 * eb) * (1.0 - smoothstep(0.82, 1.0, eb));
+      persp = uD / max(0.5, uD - P.z * uHV);
+      return projectionMatrix * modelViewMatrix * vec4(P.xy * uHV, -uD + P.z * uHV, 1.0);
+    }
+
+    #ifdef RIBBON
+    // a ribbon of light: this vertex sits aEnd of the way back along the particle's own path
+    // (0 = now, 1 = VT_SERAPH_LAG s ago), pushed sideways by aSide × a width that tapers to the tail
+    attribute float aSide;
+    uniform vec2 uRes;
+    varying float vSide;
+    void main() {
+      float s = aEnd, t0 = uT - s * uLag;
+      vec3 C, C1; float A, A1, eb, eb1, persp, persp1;
+      vec4 c0 = place(t0, C, A, eb, persp);
+      vec4 c1 = place(t0 + uLag * 0.03, C1, A1, eb1, persp1);
+      vec2 d = (c1.xy / c1.w - c0.xy / c0.w) * uRes;
+      vec2 n = dot(d, d) > 1e-8 ? normalize(vec2(-d.y, d.x)) : vec2(0.0);
+      float w = (1.4 + 3.6 * aB.z * aB.z) * uPx * persp * (1.0 - 0.8 * s) * (1.0 - 0.4 * eb);   // half-width, px
+      c0.xy += n * aSide * w * 2.0 / uRes * c0.w;
+      gl_Position = c0;
+      vCol = C; vSide = aSide;
+      vA = A * pow(1.0 - s, 1.3) * step(aA.x, 4.5) * (1.0 - 0.85 * eb);
+      vStar = 0.0;
+    }
+    #else
+    void main() {
+      vec3 C; float A, eb, persp;
+      gl_Position = place(uT, C, A, eb, persp);
+      float kind = aA.x;
+      vStar = step(0.988, h11(aB.x * 17.0 + aB.y * 3.0)) * step(kind, 4.5);
+      // one in twelve is a wide, faint haze sprite: together they make the light glow instead of grain
+      float haze = step(0.92, h11(aB.w * 29.0 + aB.x * 5.0)) * (1.0 - vStar) * step(kind, 4.5);
+      gl_PointSize = (1.1 + 2.4 * aB.z * aB.z + vStar * 13.0 + haze * 16.0) * uPx * persp;
+      vCol = C; vA = A * (1.0 - 0.93 * haze);
+    }
+    #endif`;
+
+  // ---------------- particles (CPU builds only the strand assignment + randoms)
+  const R = Math.random;
+  function strand() {
+    const k = R();
+    if (k < 0.68) {          // feathers: three rows, long flight feathers behind shorter coverts
+      const row = R(), len = row < 0.62 ? 1 : row < 0.88 ? 0.55 + 0.1 * R() : 0.3 + 0.08 * R();
+      const nf = len === 1 ? 15 : 11, j = Math.floor(R() * nf);
+      return [0, Math.pow(R() < 0.5 ? R() : (j + 0.5) / nf, 0.9), R() < 0.5 ? -1 : 1, len * (0.94 + 0.08 * Math.sin(j * 2.7))];
+    }
+    if (k < 0.74) return [1, 0, R() < 0.5 ? -1 : 1, 0];     // leading edges
+    if (k < 0.92) return [3, 0, 0, 0];                       // robe
+    return [5, 0, 0, 0];                                     // dust
+  }
+  // n points, or n ribbons of RIB_N samples (2 verts each, 2 triangles per step)
+  const RIB_N = 16;
+  function buildGeo(n, ribbon) {
+    const per = ribbon ? RIB_N * 2 : 1, nv = n * per;
+    const A = new Float32Array(nv * 4), B = new Float32Array(nv * 4), End = new Float32Array(nv), Side = new Float32Array(nv);
+    const idx = ribbon ? new Uint32Array(n * (RIB_N - 1) * 6) : null;
+    for (let i = 0, q = 0; i < n; i++) {
+      let a = strand();
+      if (ribbon) while (a[0] === 5) a = strand();           // dust stays points
+      const b = [R(), R(), R(), R()];
+      for (let v = 0; v < per; v++) {
+        const o = i * per + v;
+        A.set(a, o * 4); B.set(b, o * 4);
+        End[o] = ribbon ? (v >> 1) / (RIB_N - 1) : 0; Side[o] = v & 1 ? 1 : -1;
+      }
+      if (ribbon) for (let k = 0; k < RIB_N - 1; k++) {
+        const o = i * per + k * 2;
+        idx.set([o, o + 1, o + 2, o + 1, o + 3, o + 2], q); q += 6;
+      }
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(nv * 3), 3));
+    g.setAttribute('aA', new THREE.Float32BufferAttribute(A, 4));
+    g.setAttribute('aB', new THREE.Float32BufferAttribute(B, 4));
+    g.setAttribute('aEnd', new THREE.Float32BufferAttribute(End, 1));
+    if (ribbon) { g.setAttribute('aSide', new THREE.Float32BufferAttribute(Side, 1)); g.setIndex(new THREE.BufferAttribute(idx, 1)); }
+    return g;
+  }
+  const U = {
+    uT: { value: 0 }, uPx: { value: 1 }, uHV: { value: VT_HV }, uD: { value: VT_D }, uLag: { value: VT_SERAPH_LAG },
+    uSyl: { value: new THREE.Vector4() }, uSun: { value: new THREE.Vector2(0, 0.16) }, uRes: { value: new THREE.Vector2(1280, 720) },
   };
-  const featherGrad = (id, a, b) => '<linearGradient id="' + id + '"><stop offset="0" stop-color="' + a +
-    '"/><stop offset="1" stop-color="' + b + '"/></linearGradient>';
-  const bonePath = 'M345,470C322,300 240,195 140,212';
+  const mat = (frag, defines = {}) => new THREE.ShaderMaterial({
+    uniforms: U, vertexShader: GLSL, fragmentShader: frag, defines, side: THREE.DoubleSide,
+    transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending,
+  });
+  // points: a soft gaussian; the rare bright ones get a thin four-point glint
+  const points = new THREE.Points(buildGeo(40000, false), mat(`varying vec3 vCol; varying float vA, vStar;
+    void main() {
+      vec2 q = gl_PointCoord - 0.5; float r2 = dot(q, q);
+      float a = exp(-r2 * mix(22.0, 140.0, vStar));
+      if (vStar > 0.5) { vec2 aq = abs(q); a += 0.6 * (exp(-aq.x * 90.0) * exp(-aq.y * 7.0) + exp(-aq.y * 90.0) * exp(-aq.x * 7.0)); }
+      a *= vA * 0.42;
+      gl_FragColor = vec4(vCol * a, a);
+    }`));
+  // ribbons: a bright core with soft glowing edges across the width
+  const ribbons = new THREE.Mesh(buildGeo(9000, true), mat(`varying vec3 vCol; varying float vA, vStar, vSide;
+    void main() {
+      float x = abs(vSide), a = vA * (0.22 * exp(-x * x * 4.0) + 0.35 * exp(-x * x * 40.0));
+      gl_FragColor = vec4(vCol * a, a);
+    }`, { RIBBON: '' }));
+  for (const o of [points, ribbons]) { o.frustumCulled = false; o.renderOrder = 20; o.visible = false; }
 
-  const defs =
-    '<defs>' +
-    '<g id="angF"><path d="M0,-.35C40,-1.1 96,-1.12 100,0C96,1.12 40,1.1 0,.35Z"/>' +
-    '<path d="M6,0H86" stroke="#fff" stroke-opacity=".38" stroke-width=".06"/></g>' +
-    featherGrad('angG0', '#f8e2b8', '#e5a650') + featherGrad('angG1', '#fdeed4', '#efc06c') +
-    featherGrad('angG2', '#fff6e6', '#f5d48e') + featherGrad('angG3', '#fffbf3', '#f9e4b8') +
-    '<filter id="angSh" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur in="SourceAlpha" stdDeviation="4"/>' +
-    '<feOffset dy="5" result="o"/><feFlood flood-color="#9c6a33" flood-opacity=".42"/><feComposite in2="o" operator="in"/>' +
-    '<feMerge><feMergeNode/><feMergeNode in="SourceGraphic"/></feMerge></filter>' +
-    '<filter id="angB3" x="-20%" y="-20%" width="140%" height="140%"><feGaussianBlur stdDeviation="3"/></filter>' +
-    '<filter id="angB8" x="-50%" y="-50%" width="200%" height="200%"><feGaussianBlur stdDeviation="8"/></filter>' +
-    // rim light from the light behind him + a faint warm aura, both from his silhouette
-    '<filter id="angRim" filterUnits="userSpaceOnUse" x="0" y="0" width="800" height="1000">' +
-    '<feGaussianBlur in="SourceAlpha" stdDeviation="16" result="g"/><feFlood flood-color="#ffd884" flood-opacity=".45"/>' +
-    '<feComposite in2="g" operator="in" result="aura"/>' +
-    '<feGaussianBlur in="SourceAlpha" stdDeviation="6" result="b"/><feComposite in="SourceAlpha" in2="b" operator="out" result="e"/>' +
-    '<feFlood flood-color="#fff4cf" flood-opacity=".9"/><feComposite in2="e" operator="in" result="rim"/>' +
-    '<feMerge><feMergeNode in="aura"/><feMergeNode in="SourceGraphic"/><feMergeNode in="rim"/></feMerge></filter>' +
-    '<linearGradient id="angFade" gradientUnits="userSpaceOnUse" x1="0" y1="0" x2="0" y2="1000">' +
-    '<stop offset=".7" stop-color="#fff"/><stop offset=".78" stop-color="#e8e8e8"/><stop offset=".86" stop-color="#9a9a9a"/>' +
-    '<stop offset=".92" stop-color="#454545"/><stop offset=".96" stop-color="#141414"/><stop offset=".985" stop-color="#000"/></linearGradient>' +
-    '<mask id="angM" maskUnits="userSpaceOnUse" x="0" y="0" width="800" height="1000"><rect width="800" height="1000" fill="url(#angFade)"/></mask>' +
-    '<radialGradient id="angSkin" cx=".46" cy=".4" r=".62"><stop offset="0" stop-color="#ffead9"/><stop offset=".7" stop-color="#fcd5b8"/><stop offset="1" stop-color="#f1ba97"/></radialGradient>' +
-    '<radialGradient id="angCheek"><stop offset="0" stop-color="#ff8c7c" stop-opacity=".6"/><stop offset="1" stop-color="#ff8c7c" stop-opacity="0"/></radialGradient>' +
-    '<radialGradient id="angNose" cx=".42" cy=".38" r=".7"><stop offset="0" stop-color="#ffd9c0"/><stop offset="1" stop-color="#eba584"/></radialGradient>' +
-    '<linearGradient id="angRobe" x1="0" x2="1"><stop offset="0" stop-color="#e9cda4"/><stop offset=".22" stop-color="#f9ebd5"/>' +
-    '<stop offset=".5" stop-color="#fff8ec"/><stop offset=".78" stop-color="#f9ebd5"/><stop offset="1" stop-color="#e9cda4"/></linearGradient>' +
-    '<linearGradient id="angSleeve" x1="0" x2="1"><stop offset="0" stop-color="#ead0a8"/><stop offset=".55" stop-color="#fff6e8"/><stop offset="1" stop-color="#f1dcbc"/></linearGradient>' +
-    '<linearGradient id="angGold" x1="0" x2="1"><stop offset="0" stop-color="#dba24a"/><stop offset=".5" stop-color="#fbe09a"/><stop offset="1" stop-color="#dba24a"/></linearGradient>' +
-    '<linearGradient id="angHalo" x1="0" x2="1"><stop offset="0" stop-color="#efb54c"/><stop offset=".5" stop-color="#fff3c2"/><stop offset="1" stop-color="#efb54c"/></linearGradient>' +
-    '<linearGradient id="angCuff" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="#a87a4a"/><stop offset="1" stop-color="#e3c191"/></linearGradient>' +
-    // the lower robe warms toward light as it dissolves (so the fade reads as glow, not grey)
-    '<linearGradient id="angLow" gradientUnits="userSpaceOnUse" x1="0" y1="640" x2="0" y2="980"><stop offset="0" stop-color="#ffe7b0" stop-opacity="0"/>' +
-    '<stop offset="1" stop-color="#ffe2a0" stop-opacity=".85"/></linearGradient>' +
-    '<path id="angRb" d="M362,442C330,456 298,466 284,492C268,516 262,560 260,620C256,720 240,860 222,1000L578,1000C560,860 544,720 540,620C538,560 532,516 516,492C502,466 470,456 438,442Z"/>' +
-    // the wing: rows back→front, each casting a soft shadow on the one behind
-    '<g id="angW">' +
-    '<g fill="url(#angG0)">' + row(16, 1, 56, 0.02, 70) + '</g>' +
-    '<g fill="url(#angG1)" filter="url(#angSh)">' + row(15, 0.68, 48, 0.04, 56) + '</g>' +
-    '<g fill="url(#angG2)" filter="url(#angSh)">' + row(14, 0.42, 40, 0.06, 44) + '</g>' +
-    '<path d="' + bonePath + '" fill="none" stroke="#fff3dc" stroke-width="30" stroke-linecap="round"/>' +
-    '<g fill="url(#angG3)" filter="url(#angSh)">' + row(13, 0.21, 30, 0.08, 34) + '</g>' +
-    '</g>' +
-    // the arm (left): bell sleeve whose opening faces out, the open hand coming out of it
-    // palm-forward and tipped outward (a welcome, not a "hands up"), then the cuff ring over the wrist
-    '<g id="angArm">' +
-    '<path d="M302,484C270,492 250,522 243,562C238,590 238,606 242,622C246,676 260,728 290,756C310,772 340,772 352,760C352,720 348,680 344,640C342,600 336,560 326,538C318,518 312,498 302,484Z" fill="url(#angSleeve)"/>' +
-    '<path d="M262,652C268,690 282,722 304,744M300,640C310,680 322,716 334,744M244,620C246,660 256,700 274,730" fill="none" stroke="#dcbc8d" stroke-width="5" stroke-linecap="round" opacity=".5" filter="url(#angB3)"/>' +
-    '<path d="M290,756C310,772 340,772 352,760" fill="none" stroke="#e6c48e" stroke-width="3" stroke-linecap="round"/>' +
-    '<ellipse cx="256" cy="604" rx="17" ry="36" transform="rotate(16 256 604)" fill="url(#angCuff)"/>' +
-    '<g transform="translate(250 606) rotate(-50) scale(1.2)">' +
-    '<path d="M-16,0C-19,-14 -22,-34 -21,-52C-21,-62 -20,-72 -15,-73C-11,-74 -10,-70 -10,-66C-10,-76 -8,-84 -4,-84C0,-84 0,-80 0,-76' +
-    'C0,-84 3,-88 6,-88C10,-88 11,-82 11,-77C12,-82 14,-83 17,-82C21,-80 21,-68 20,-54C20,-49 19,-45 18,-42' +
-    'C24,-45 31,-46 33,-41C35,-34 26,-20 18,-8C14,-2 8,2 0,2C-8,2 -14,1 -16,0Z" fill="url(#angSkin)" stroke="#e8ab8c" stroke-width="1.2"/>' +
-    '<path d="M-10,-66V-52M0,-76V-54M11,-77L10,-53M-12,-30Q-2,-22 10,-30" stroke="#e3a487" stroke-width="1.5" stroke-linecap="round" fill="none"/>' +
-    '</g>' +
-    '<ellipse cx="256" cy="604" rx="17" ry="36" transform="rotate(16 256 604)" fill="none" stroke="url(#angGold)" stroke-width="5.5"/>' +
-    '</g>' +
-    // half-face features, mirrored
-    '<g id="angEye">' +
-    '<ellipse cx="350" cy="370" rx="26" ry="17" fill="url(#angCheek)"/>' +
-    '<path d="M343,337Q362,321 381,337" fill="none" stroke="#5a3a2e" stroke-width="4.6" stroke-linecap="round"/>' +
-    '<path d="M347,347Q362,355 377,347M336,331Q331,330 327,326M337,339Q332,341 328,340" fill="none" stroke="#e3a184" stroke-width="2" stroke-linecap="round"/>' +
-    '<path d="M329,317C326,306 334,297 346,296C351,290 361,287 370,289C379,289 387,294 390,302C380,299 368,300 356,304C345,307 337,313 329,317Z" fill="#fffdf7" stroke="#ecdcc4" stroke-width="1.5"/>' +
-    '<path d="M352,280Q372,272 392,276" fill="none" stroke="#f1c4a6" stroke-width="1.8" stroke-linecap="round" opacity=".7"/>' +
-    '</g>' +
-    '<g id="angMus"><path d="M400,381C388,376 368,378 356,388C348,395 345,404 351,407C358,401 368,401 378,402C390,403 397,397 400,393Z" fill="#fffdf8" stroke="#e8ddcc" stroke-width="1.5"/></g>' +
-    '</defs>';
-
-  const halo =
-    '<ellipse cx="400" cy="178" rx="92" ry="23" fill="none" stroke="#ffd36e" stroke-width="20" opacity=".55" filter="url(#angB8)"/>' +
-    '<ellipse cx="400" cy="178" rx="92" ry="23" fill="none" stroke="url(#angHalo)" stroke-width="8"/>' +
-    '<ellipse cx="400" cy="175" rx="88" ry="20" fill="none" stroke="#fffbe8" stroke-width="2" opacity=".8"/>';
-
-  const robe =
-    '<use href="#angRb" fill="url(#angRobe)"/><use href="#angRb" fill="url(#angLow)"/>' +
-    '<g fill="#e3c69a" opacity=".55" filter="url(#angB8)">' +
-    '<path d="M372,640C366,760 352,880 344,1000L362,1000C368,880 380,760 380,640Z"/>' +
-    '<path d="M428,640C434,760 448,880 456,1000L438,1000C432,880 420,760 420,640Z"/>' +
-    '<path d="M300,780C292,860 280,940 270,1000L288,1000C296,940 306,860 310,780Z"/>' +
-    '<path d="M500,780C508,860 520,940 530,1000L512,1000C504,940 494,860 490,780Z"/>' +
-    '</g>' +
-    // golden stole and collar trim
-    '<path d="M366,470C362,640 352,820 340,1000L366,1000C376,820 386,640 390,470Z" fill="url(#angGold)"/>' +
-    '<path d="M434,470C438,640 448,820 460,1000L434,1000C424,820 414,640 410,470Z" fill="url(#angGold)"/>' +
-    '<path d="M318,470C350,452 450,452 482,470" fill="none" stroke="url(#angGold)" stroke-width="10" stroke-linecap="round"/>';
-
-  const hairBack = [[400, 298, 80], [334, 284, 54], [310, 330, 42], [314, 372, 34]];
-  const beard = [[400, 450, 44], [362, 440, 38], [334, 412, 30], [320, 384, 24], [378, 466, 30]];
-  const fringe = [[400, 244, 28], [356, 252, 26], [326, 274, 20]];
-  const SH = '#ecdbc2', LIT = '#fffdf6';
-
-  const head =
-    // hair mass behind the face: warm shadow tone, then soft lit lobes
-    '<g fill="' + SH + '">' + puffs(hairBack, 0, 0) + '</g>' +
-    '<g fill="' + LIT + '" filter="url(#angB3)">' + puffs(hairBack, -6, -9) + '</g>' +
-    '<ellipse cx="400" cy="338" rx="84" ry="98" fill="url(#angSkin)"/>' +
-    '<use href="#angEye"/><use href="#angEye" transform="' + MIR + '"/>' +
-    '<ellipse cx="400" cy="366" rx="14" ry="12" fill="url(#angNose)"/>' +
-    '<ellipse cx="395" cy="361" rx="4.5" ry="3" fill="#fff" opacity=".7"/>' +
-    // swept-back hairline with a soft dip at the centre
-    '<path d="M310,304C308,256 350,228 400,228C450,228 492,256 490,304C480,284 464,268 442,264C426,262 410,268 400,274C390,268 374,262 358,264C336,268 320,284 310,304Z" fill="' + SH + '"/>' +
-    '<g filter="url(#angB3)" fill="' + LIT + '"><ellipse cx="400" cy="246" rx="62" ry="13"/>' +
-    '<ellipse cx="330" cy="262" rx="11" ry="14"/><ellipse cx="470" cy="262" rx="11" ry="14"/></g>' +
-    '<path d="M370,262Q376,248 392,240M430,262Q424,248 408,240M346,268Q348,256 360,248M454,268Q452,256 440,248" fill="none" stroke="#e9d5b8" stroke-width="1.6" stroke-linecap="round"/>' +
-    '<g filter="url(#angSh)"><g fill="' + SH + '">' + puffs(beard, 0, 0) + '</g>' +
-    '<g fill="' + LIT + '" filter="url(#angB3)">' + puffs(beard, -6, -6) + '</g></g>';
-
-  const mouth = mouthOpen
-    ? '<path d="M384,403Q400,410 416,403Q413,425 400,427Q387,425 384,403Z" fill="#7d3a37"/>' +
-      '<ellipse cx="400" cy="421" rx="8" ry="4.5" fill="#e98b84"/>' +
-      '<path d="M389,430Q400,434 411,430" fill="none" stroke="#f2a7a0" stroke-width="3" stroke-linecap="round"/>'
-    : '<path d="M383,403Q400,417 417,403" fill="none" stroke="#8a4440" stroke-width="4" stroke-linecap="round"/>' +
-      '<path d="M390,416Q400,422 410,416" fill="none" stroke="#f2a7a0" stroke-width="3" stroke-linecap="round"/>';
-
-  return '<svg xmlns="http://www.w3.org/2000/svg" width="800" height="1000" viewBox="0 0 800 1000">' + defs +
-    '<g mask="url(#angM)"><g filter="url(#angRim)">' +
-    '<use href="#angW"/><use href="#angW" transform="' + MIR + '"/>' +
-    robe + '<g filter="url(#angSh)"><use href="#angArm"/><use href="#angArm" transform="' + MIR + '"/></g>' + head +
-    '<g>' + mouth + '</g><use href="#angMus"/><use href="#angMus" transform="' + MIR + '"/>' +
-    '</g>' + halo + '</g></svg>';
+  function frame(T, px, sun, res) {
+    const on = T >= VT.ANGEL && T < VT.DAWN + 0.6;
+    points.visible = ribbons.visible = on;
+    if (!on) return;
+    U.uT.value = T; U.uPx.value = px; U.uSun.value.set(sun.x, sun.y); U.uRes.value.copy(res);
+    // the four most recent syllable onsets (0 = none yet; the shader ignores < 1)
+    const s = [0, 0, 0, 0];
+    let k = 0;
+    for (let i = VT_SYL_ON.length - 1; i >= 0 && k < 4; i--) if (VT_SYL_ON[i] <= T) s[k++] = VT_SYL_ON[i];
+    U.uSyl.value.set(s[0], s[1], s[2], s[3]);
+  }
+  return { items: [points, ribbons], frame };
 }
 
 // ---- voidtrip/audio.js
@@ -16302,7 +16384,7 @@ function makeVoidAudio(ctx) {
 // stateful sims): the void background (ONE fragment shader, a function per beat, crossfaded by
 // VT_BG), the screen-space trip pass (last composer pass), a Gray-Scott reaction-diffusion sim
 // (GPU ping-pong, used twice: devouring a house, then flowering from the sun), a murmuration of
-// gulls (CPU boids), the angel (SVG → texture) and the motes he dissolves into.
+// gulls (CPU boids) and the angel, a being of streaming light who becomes the Sun (seraph.js).
 // Coordinates: "p" = screen, centred, y in -0.5..0.5 (one unit = screen height). The rig items sit
 // on a plane VT_D in front of the camera, where one p unit = VT_HV world units.
 
@@ -16744,83 +16826,8 @@ function vtMakeVisuals() {
   }));
   bg.frustumCulled = false; bg.renderOrder = 10; bg.visible = false;
 
-  /* ---------------- the angel ---------------- */
-  const ANG_H = VT_HV * 0.80, ANG_W = ANG_H * 0.8, ANG_Y = -0.05 * VT_HV;
-  const angU = { uMap: { value: null }, uIn: { value: 0 }, uGlow: { value: 0 }, uOut: { value: 0 }, uT: { value: 0 } };
-  const angel = new THREE.Mesh(new THREE.PlaneGeometry(ANG_W, ANG_H), new THREE.ShaderMaterial({
-    uniforms: angU, transparent: true, depthTest: false, depthWrite: false, premultipliedAlpha: true,
-    vertexShader: 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }',
-    fragmentShader: `uniform sampler2D uMap; uniform float uIn, uGlow, uOut, uT; varying vec2 vUv;
-      ${VT_GLSL}
-      void main() {
-        vec4 c = texture2D(uMap, vUv);
-        // he condenses out of the light: a soft noisy front sweeping out from his heart
-        float n = vn(vUv * vec2(9.0, 11.0) + uT * 0.3) * 0.6 + vn(vUv * 33.0) * 0.4;
-        float d = length((vUv - vec2(0.5, 0.62)) * vec2(0.8, 1.0)) * 1.4 + n * 0.35;
-        float front = uIn * 1.45;
-        float appear = 1.0 - smoothstep(front - 0.12, front, d);
-        float rim = exp(-abs(front - 0.06 - d) * 18.0) * (1.0 - uIn);
-        vec3 col = mix(c.rgb, vec3(1.0, 0.94, 0.80) * 1.4, uGlow * 0.65);
-        col += vec3(1.0, 0.85, 0.55) * rim * 1.5;
-        float a = c.a * max(appear, rim * 0.6) * (1.0 - uOut);
-        gl_FragColor = vec4(col * a, a);
-      }`,
-  }));
-  angel.position.set(0, ANG_Y, -VT_D); angel.renderOrder = 20; angel.frustumCulled = false; angel.visible = false;
-  const angTex = [null, null];
-  let angCanvas = null;
-  const svgCanvas = (open) => new Promise((res) => {
-    const img = new Image();
-    img.onload = () => { const c = document.createElement('canvas'); c.width = 800; c.height = 1000; c.getContext('2d').drawImage(img, 0, 0, 800, 1000); res(c); };
-    img.onerror = () => res(null);
-    img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(angelSVG(open));
-  });
-  [false, true].forEach((open, i) => svgCanvas(open).then((c) => {
-    if (!c) { console.warn('[void] angel svg failed to decode'); return; }
-    const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
-    angTex[i] = t; if (i === 0) { angCanvas = c; buildMotes(c); }
-  }));
-
-  /* ---------------- motes: the angel dissolving into the sun ---------------- */
-  const motesU = { uU: { value: 0 }, uSun: { value: new THREE.Vector3() }, uPx: { value: 1 }, uT: { value: 0 } };
-  const motes = new THREE.Points(new THREE.BufferGeometry(), new THREE.ShaderMaterial({
-    uniforms: motesU, transparent: true, depthTest: false, depthWrite: false, blending: THREE.AdditiveBlending,
-    vertexShader: `attribute vec3 aCol; attribute vec4 aRnd; uniform float uU, uPx, uT; uniform vec3 uSun;
-      varying vec3 vCol; varying float vA;
-      void main() {
-        float d = clamp((uU - aRnd.x * 0.4) / 0.6, 0.0, 1.0);
-        float e = d * d * (3.0 - 2.0 * d);
-        vec3 p = mix(position, uSun, e);
-        float ang = e * (5.0 + aRnd.y * 5.0) + aRnd.z * 6.2831853;
-        float rad = sin(3.14159 * e) * (0.5 + aRnd.w * 1.6);
-        p.xy += vec2(cos(ang), sin(ang)) * rad;
-        p.z += sin(ang * 0.7) * rad * 0.6;
-        p.y += sin(uT * 2.0 + aRnd.z * 9.0) * 0.03 * (1.0 - e);
-        gl_Position = projectionMatrix * modelViewMatrix * vec4(p, 1.0);
-        gl_PointSize = (1.6 + 2.6 * aRnd.w) * (1.0 - 0.5 * e) * uPx;
-        vCol = mix(aCol, vec3(1.0, 0.86, 0.55), e) * (1.0 + 1.5 * e);
-        vA = smoothstep(0.0, 0.04, uU) * (1.0 - smoothstep(0.88, 1.0, e));
-      }`,
-    fragmentShader: `varying vec3 vCol; varying float vA;
-      void main() { float r = length(gl_PointCoord - 0.5); float a = vA * smoothstep(0.5, 0.0, r); gl_FragColor = vec4(vCol * a, a); }`,
-  }));
-  motes.frustumCulled = false; motes.renderOrder = 25; motes.visible = false;
-  function buildMotes(c) {
-    let d; try { d = c.getContext('2d').getImageData(0, 0, 800, 1000).data; } catch (e) { console.warn('[void] motes', e); return; }
-    const pos = [], col = [], rnd = [];
-    for (let y = 2; y < 1000; y += 5) for (let x = 2; x < 800; x += 5) {
-      const i = (y * 800 + x) * 4;
-      if (d[i + 3] < 150 || Math.random() > 0.55) continue;
-      pos.push((x / 800 - 0.5) * ANG_W, (0.5 - y / 1000) * ANG_H + ANG_Y, -VT_D);
-      const lin = (v) => Math.pow(v / 255, 2.2);
-      col.push(lin(d[i]), lin(d[i + 1]), lin(d[i + 2]));
-      rnd.push(Math.random(), Math.random(), Math.random(), Math.random());
-    }
-    const g = motes.geometry;
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    g.setAttribute('aCol', new THREE.Float32BufferAttribute(col, 3));
-    g.setAttribute('aRnd', new THREE.Float32BufferAttribute(rnd, 4));
-  }
+  /* ---------------- the angel: light, not a drawing (seraph.js) ---------------- */
+  const seraph = vtMakeSeraph(), _seraphRes = new THREE.Vector2();
 
   /* ---------------- the murmuration ---------------- */
   // 3D boids in camera (rig) space, drawn as little instanced gulls. Each one banks into its turn
@@ -17087,7 +17094,8 @@ function vtMakeVisuals() {
     }
     bgU.uTear.value = T < VT.INK ? vtSmooth(VT.TEAR, VT.INK - 0.3, T) : 0;
     bgU.uAlpha.value = T < VT.INK ? 0 : 1;
-    bgU.uLight.value = vtSmooth(VT.LIGHT, VT.LIGHT + 2.2, T) * (1 - 0.7 * vtSmooth(VT.BECOME, VT.DAWN, T));
+    bgU.uLight.value = vtSmooth(VT.LIGHT, VT.LIGHT + 2.2, T) * (1 - 0.7 * vtSmooth(VT.BECOME, VT.DAWN, T))
+      * (1 - 0.4 * vtSmooth(VT.ANGEL, VT.ANGEL + 3, T) * (1 - vtSmooth(VT.BECOME, VT.BECOME + 1.2, T)));   // he carries the light
     bgU.uHalo.value = vtSmooth(VT.GLOW, VT.BECOME + 0.3, T) * (1 - vtSmooth(VT.BECOME + 0.3, VT.BECOME + 1.6, T));
     bgU.uSun.value.copy(sunAt(T));
     if (T >= VT.DAWN - 0.2 && T < VT.UNTWIST) {   // the sea's sky: first light warming into early morning
@@ -17103,23 +17111,7 @@ function vtMakeVisuals() {
     if ((grow || bloom) && dt > 0) rdStep(Math.max(1, Math.min(48, Math.round(dt * (grow ? 1700 : 2000)))));
     // ---- the angel
     const px = renderer.getPixelRatio() * renderer.domElement.clientHeight / 900;
-    angel.visible = T >= VT.ANGEL && T < VT.BECOME + 0.6 && !!angTex[0];
-    if (angel.visible) {
-      angU.uT.value = T;
-      angU.uIn.value = vtSmooth(VT.ANGEL, VT.ANGEL + 1.6, T);
-      angU.uGlow.value = vtSmooth(VT.GLOW, VT.BECOME + 0.2, T);
-      angU.uOut.value = vtSmooth(VT.BECOME, VT.BECOME + 0.5, T);
-      angU.uMap.value = (vtMouthOpen(T) && angTex[1]) || angTex[0];
-      const br = 1 + 0.008 * Math.sin(T * 1.6);
-      angel.scale.set(br, br, 1);
-      angel.position.y = ANG_Y + 0.06 * Math.sin(T * 1.1);
-    }
-    motes.visible = T >= VT.BECOME && T < VT.DAWN + 0.4 && !!motes.geometry.attributes.position;
-    if (motes.visible) {
-      motesU.uU.value = vtSmooth(VT.BECOME, VT.DAWN + 0.2, T) ** 0.85;
-      motesU.uSun.value.set(sunP.x * VT_HV, sunP.y * VT_HV, -VT_D);
-      motesU.uPx.value = px; motesU.uT.value = T;
-    }
+    seraph.frame(T, px, sunP, renderer.getDrawingBufferSize(_seraphRes));
     // ---- the gulls
     birds.visible = T >= VT.FLOCK && T < VT.UNTWIST;
     if (birds.visible) {
@@ -17178,7 +17170,7 @@ function vtMakeVisuals() {
     renderer.setRenderTarget(prev);
   }
   function warmDraw(scene) {
-    const objs = [bg, angel, motes, birds], was = objs.map((o) => o.visible);
+    const objs = [bg, ...seraph.items, birds], was = objs.map((o) => o.visible);
     objs.forEach((o) => { o.visible = true; });
     const prev = renderer.getRenderTarget(), prevS = renderer.shadowMap.needsUpdate, prevTS = post.renderToScreen;
     try {
@@ -17198,19 +17190,10 @@ function vtMakeVisuals() {
     for (let i = 0; i < NB; i++) r += Math.hypot(bP[i * 3] - cx, bP[i * 3 + 1] - cy, bP[i * 3 + 2] - cz);
     return { c: [cx, cy, cz].map((v) => +v.toFixed(1)), spread: +(r / NB).toFixed(2), z: [+zmin.toFixed(1), +zmax.toFixed(1)], groups: bG };
   }
-  function reset() { rdFree(); birdsLive = false; wasGrow = wasBloom = false; bg.visible = angel.visible = motes.visible = birds.visible = false; post.enabled = false; }
-  return { bg, post, rigItems: [angel, motes, birds], frame, reset, compileAhead, warmDraw, birdStats };
+  function reset() { rdFree(); birdsLive = false; wasGrow = wasBloom = false; bg.visible = birds.visible = false; for (const o of seraph.items) o.visible = false; post.enabled = false; }
+  return { bg, post, rigItems: [...seraph.items, birds], frame, reset, compileAhead, warmDraw, birdStats };
 }
 
-// The angel's mouth: open for the first part of each syllable of the word being spoken.
-const VT_SYL = VT_WORDS.map(([t, w]) => [t, Math.max(1, (w.toLowerCase().match(/[aeiouy]+/g) || []).length - (/[^aeiou]e[.,]?$/.test(w.toLowerCase()) ? 1 : 0))]);
-function vtMouthOpen(T) {
-  for (const [t, n] of VT_SYL) {
-    const d = T - t;
-    if (d >= 0 && d < n * 0.15) return (d % 0.15) < 0.09;
-  }
-  return false;
-}
 
 // ---- voidtrip/core.js
 // VOID TRIP — core. Push the camera so far out that the sea square leaves the screen and the world

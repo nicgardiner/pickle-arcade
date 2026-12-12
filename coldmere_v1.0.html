@@ -246,6 +246,7 @@ html.crt-on:not(.crt-warp) canvas#c{clip-path:url(#crt-curve);
     <p>The entity patrols the manor. It will investigate extinguished candles and chase you on sight. Candle light repels it — stay near the flame.</p>
     <p>Hide inside <strong style="color:rgba(200,178,128,0.9)">cabinets</strong> to break line of sight. If it sees you enter, it will not be fooled.</p>
     <p>Each floor grows larger and darker — and the entity grows bolder the deeper you go. Beyond the third floor's door lies the way out.</p>
+    <p>If it catches you, the manor shifts and that floor begins again — but the clock never stops. Escape without being caught at all, if you can.</p>
     <button class="cm-close" onclick="closeOverlay()">Close</button>
   </div>
 
@@ -947,6 +948,7 @@ cvs.addEventListener('click',function(e){
       else if(b.action==='play'){startCutscene();}
       else if(b.action==='resume'){pauseConfirm=false;gameState=GS.PLAYING;engagePointerLock();}
       else if(b.action==='restart')restartGame();
+      else if(b.action==='retryFloor')retryFloor();
       else if(b.action==='menu')returnToMenu();
       else if(b.action==='returnToMenu'){pauseConfirm=true;}
       else if(b.action==='confirmLeave'){pauseConfirm=false;returnToMenu();}
@@ -1004,7 +1006,7 @@ const ES={PATROL:0,HUNT:1,FLEE:2,STUNNED:3,AGGRO:4};
 
 let gameState=GS.TITLE;
 let floor=1,candlesLit=3,candlesTotal=3,doorUnlocked=false,floorStartTime=Date.now();
-let runStartTime=Date.now(),runCandles=0;
+let runStartTime=Date.now(),runCandles=0,runDeaths=0;
 const FINAL_FLOOR=3;
 // Candles per floor: 3 → 4 → 5
 function candleTarget(f){return f<=1?3:f===2?4:5;}
@@ -4744,18 +4746,25 @@ function drawDeath(){
     let ta=(gameOverAlpha-0.3)/0.7;
     ctx.fillStyle='rgba(150,25,25,'+(ta*0.9)+')';ctx.font=((34*ta)|0)+'px Georgia';ctx.textAlign='center';ctx.fillText('YOU PERISHED',CW/2,CH/2-32);
     ctx.fillStyle='rgba(175,155,115,'+(ta*0.75)+')';ctx.font='14px Georgia';ctx.fillText('Floor '+floor+'  —  '+(candlesTotal-candlesLit)+' of '+candlesTotal+' candles extinguished',CW/2,CH/2+8);
-    // Buttons: Try Again | Main Menu
-    let btnW=110,btnH=26,btnGap=14,btnY=CH/2+28;
-    let btn1x=CW/2-btnW-btnGap/2,btn2x=CW/2+btnGap/2;
+    // Floor 1: Try Again | Main Menu.  Deeper: Retry Floor N | New Run | Main Menu —
+    // a death below floor 1 costs the floor (and time), never the floors already won.
+    const deep=floor>1,labels=deep?['Retry Floor '+floor+'  (R)','New Run','Main Menu']:['Try Again  (R)','Main Menu'];
+    const acts=deep?['retryFloor','restart','menu']:['restart','menu'];
+    let btnW=deep?120:110,btnH=26,btnGap=14,btnY=CH/2+28;
+    let x0=CW/2-(labels.length*btnW+(labels.length-1)*btnGap)/2;
     ctx.globalAlpha=ta;
     let mx=menuMouseX,my=menuMouseY;
-    drawMenuBtn(btn1x,btnY,btnW,btnH,'Try Again  (R)',mx,my,'rgba(35,12,12,0.88)','rgba(130,40,40,0.7)','rgba(200,160,110,0.95)','12px Georgia');
-    drawMenuBtn(btn2x,btnY,btnW,btnH,'Main Menu',mx,my,'rgba(35,12,12,0.88)','rgba(130,40,40,0.7)','rgba(200,160,110,0.95)','12px Georgia');
+    deathBtns=[];
+    for(let i=0;i<labels.length;i++){
+      const bx=x0+i*(btnW+btnGap);
+      drawMenuBtn(bx,btnY,btnW,btnH,labels[i],mx,my,'rgba(35,12,12,0.88)','rgba(130,40,40,0.7)','rgba(200,160,110,0.95)','12px Georgia');
+      deathBtns.push({x:bx,y:btnY,w:btnW,h:btnH,action:acts[i]});
+    }
+    if(deep){
+      ctx.fillStyle='rgba(140,118,82,'+(ta*0.6)+')';ctx.font='italic 11px Georgia';ctx.textAlign='center';
+      ctx.fillText('The clock is still running.',CW/2,btnY+btnH+20);
+    }
     ctx.globalAlpha=1;
-    deathBtns=[
-      {x:btn1x,y:btnY,w:btnW,h:btnH,action:'restart'},
-      {x:btn2x,y:btnY,w:btnW,h:btnH,action:'menu'}
-    ];
   }
 }
 function drawPause(){
@@ -4770,7 +4779,7 @@ function drawPause(){
     ctx.fillStyle='rgba(200,178,128,0.95)';ctx.font=Math.round(18*dscale)+'px Georgia';
     ctx.fillText('Return to Main Menu?',sx,sy-22*dscale);
     ctx.fillStyle='rgba(140,118,78,0.7)';ctx.font=Math.round(11*dscale)+'px Georgia';
-    ctx.fillText('Your progress on this floor will be lost.',sx,sy-4*dscale);
+    ctx.fillText('This run will be lost.',sx,sy-4*dscale);
     let btnW=90*dscale,btnH=24*dscale,btnGap=14*dscale,btnY=sy+12*dscale;
     let btn1x=sx-btnW-btnGap/2,btn2x=sx+btnGap/2;
     let mx=menuMouseX*dscale,my=menuMouseY*dscale;
@@ -5443,8 +5452,7 @@ function triggerDeath(){
   stopHideHeartbeat();
   deathBtns=[];
   gameState=GS.GAMEOVER;deathFlash=0;gameOverAlpha=0;deathZoomFOV=FOV;
-  // GameSDK: track run end
-  GameSDK.incrementStat('total_runs');
+  runDeaths++; // a death no longer ends the run (floors 2+ retry) — total_runs counts run starts
   GameSDK.unlockAchievement('first_play','Into the Manor');
 
   if(document.pointerLockElement)document.exitPointerLock();
@@ -5453,8 +5461,24 @@ function triggerDeath(){
   makeDeathSound();makeDeathScream();
   if(masterGain){masterGain.gain.setValueAtTime(masterGain.gain.value,AC.currentTime);masterGain.gain.linearRampToValueAtTime(0,AC.currentTime+3);}
 }
+// Caught below floor 1: the manor rebuilds the SAME floor with a fresh layout (so the Single
+// Floor board can't be farmed by memorising a map) and the run clock keeps running (so a death
+// costs time and the Full Escape board stays honest). Candles snuffed on the failed attempt
+// stay in runCandles — you did put them out.
+function retryFloor(){
+  deathBtns=[];particles=[];showMap=false;
+  if(masterGain){masterGain.gain.cancelScheduledValues(AC.currentTime);masterGain.gain.setValueAtTime(gameVolume,AC.currentTime);}
+  generateValidMaze();buildWalkableCache();
+  crtCollapse=0;crtThreat=0;crtDegauss(0.7);
+  respawnPlayer();respawnEntity();resetExploredMap();updateFog();mapDirty=true;
+  floorStartTime=Date.now();
+  interactSub='Floor '+floor+' — the manor has shifted around you';interactSubTimer=INTERACT_SUB_DUR;
+  gameState=GS.PLAYING;playFloorWhoosh();
+  engagePointerLock();
+}
 function restartGame(){
-  stopVicAudio();vic=null;victoryBtns=[];runStartTime=Date.now();runCandles=0;
+  stopVicAudio();vic=null;victoryBtns=[];runStartTime=Date.now();runCandles=0;runDeaths=0;
+  GameSDK.incrementStat('total_runs');
   floor=1;candlesLit=3;doorUnlocked=false;particles=[];floorStartTime=Date.now();
   if(masterGain){masterGain.gain.cancelScheduledValues(AC.currentTime);masterGain.gain.setValueAtTime(gameVolume,AC.currentTime);}
   generateValidMaze();
@@ -5464,7 +5488,7 @@ function restartGame(){
   engagePointerLock();
 }
 function returnToMenu(){
-  stopVicAudio();vic=null;victoryBtns=[];runStartTime=Date.now();runCandles=0;
+  stopVicAudio();vic=null;victoryBtns=[];runStartTime=Date.now();runCandles=0;runDeaths=0;
   floor=1;candlesLit=3;doorUnlocked=false;particles=[];deathBtns=[];floorStartTime=Date.now();
   stopHeartbeat();stopHideHeartbeat();
   if(masterGain){masterGain.gain.cancelScheduledValues(AC.currentTime);masterGain.gain.setValueAtTime(gameVolume,AC.currentTime);}
@@ -5494,9 +5518,9 @@ function stopVicAudio(){
 
 function startVictory(){
   // The run is won the moment the final door opens — record it before the show.
-  GameSDK.incrementStat('total_runs');
   GameSDK.incrementStat('escapes');
   GameSDK.unlockAchievement('escaped','Out of the Dark');
+  if(runDeaths===0)GameSDK.unlockAchievement('never_caught','Untouched');
   const escMs=Date.now()-runStartTime;
   // Fastest full-run escape (total game time), in seconds — lower is better, compared by hand.
   {const _es=Math.round(escMs/1000),_gs=GameSDK.getStats();
@@ -5537,7 +5561,7 @@ function startVictory(){
     outStart:0,outFlakes:null,stumble:0,btnLive:false,
     tipAt:-1e9,skipReq:false,
     lastESound:0,lastBreath:0,breathGap:620,
-    stats:{ms:escMs,candles:runCandles},
+    stats:{ms:escMs,candles:runCandles,deaths:runDeaths},
     sfx:{doorIn:false,roar1:false,roar2:false,roar3:false,hb1:false,hb2:false,hb3:false,
          shriek:false,slam:false,wind:false,chord:false,hbStop:false}};
   gameState=GS.ESCAPE;
@@ -5804,7 +5828,7 @@ function vicDrawText(ot){
     ctx.fillStyle='rgba(210,198,166,'+(a*0.85).toFixed(3)+')';
     ctx.font=Math.round(11.5*dscale)+'px Georgia';
     ctx.shadowColor='rgba(0,0,0,0.8)';ctx.shadowBlur=4*dscale;
-    ctx.fillText('Escaped in '+mm+':'+(ss<10?'0':'')+ss+'   ·   '+c.stats.candles+' candles extinguished   ·   3 floors survived',sx,(CH/2+26)*dscale);
+    ctx.fillText('Escaped in '+mm+':'+(ss<10?'0':'')+ss+'   ·   '+c.stats.candles+' candles extinguished   ·   '+(c.stats.deaths?c.stats.deaths+(c.stats.deaths===1?' death':' deaths'):'never caught'),sx,(CH/2+26)*dscale);
     ctx.shadowBlur=0;
   }
   ctx.restore();
@@ -6183,7 +6207,7 @@ const CUT_WINS=[
   {x:6.24,y:1.3,w:0.72,h:1.7,lit:0},{x:8.54,y:1.3,w:0.72,h:1.7,lit:0},{x:10.84,y:1.3,w:0.72,h:1.7,lit:0},
   // upper row — inner wings
   {x:-11.56,y:4.7,w:0.72,h:1.7,lit:0},{x:-9.26,y:4.7,w:0.72,h:1.7,lit:0},{x:-6.96,y:4.7,w:0.72,h:1.7,lit:0},
-  {x:6.24,y:4.7,w:0.72,h:1.7,lit:0},{x:8.54,y:4.7,w:0.72,h:1.7,lit:1},{x:10.84,y:4.7,w:0.72,h:1.7,lit:0,curtain:1},
+  {x:6.24,y:4.7,w:0.72,h:1.7,lit:0},{x:8.54,y:4.7,w:0.72,h:1.7,lit:0},{x:10.84,y:4.7,w:0.72,h:1.7,lit:0,curtain:1},
   // outer wings — the mirrored bay, one wing-width (7.8 m) further out. Every
   // one of them dark: the far ends of the house are shut up, and repeating the
   // lit window or the shutter out here would read as wallpaper, not as a house.
@@ -6231,7 +6255,8 @@ function endCutscene(skipped){
   cut=null;
   keys.forward=keys.back=keys.strafeLeft=keys.strafeRight=false;
   gameState=GS.PLAYING;
-  runStartTime=Date.now();runCandles=0;
+  runStartTime=Date.now();runCandles=0;runDeaths=0;
+  GameSDK.incrementStat('total_runs');
   cutAfterglow={t0:performance.now(),skipped};
   crtDegauss(0.9);
   engagePointerLock();
@@ -8295,7 +8320,7 @@ document.addEventListener('keydown',function(e){
   if(gameState===GS.ESCAPE){vicKeyDown(e);return;}
   if(gameState===GS.VICTORY)return;
   if(overlayOpen)return;
-  if(gameState===GS.GAMEOVER){if(e.key==='r'||e.key==='R')restartGame();return;}
+  if(gameState===GS.GAMEOVER){if(e.key==='r'||e.key==='R'){if(floor>1)retryFloor();else restartGame();}return;}
   if(gameState===GS.STAIRCASE)return;
   // Pause toggle — keyboard can only pause, not unpause (must click Resume button)
   if(e.key==='p'||e.key==='P'||e.key==='Escape'){

@@ -250,7 +250,7 @@ const CHECKS = [];
 const check = (name, run) => CHECKS.push({ name, run });
 
 /* ── 1. games.json schema ────────────────────────────────────────────────── */
-const COVER_TYPES = new Set(['default', 'classic', 'minimalist', 'night']);
+const COVER_TYPES = new Set(['default', 'classic', 'minimalist']);
 
 check('games.json schema', () => {
   if (!gamesRes.ok) { fail('games.json', `does not parse: ${gamesRes.error}`); return; }
@@ -306,6 +306,25 @@ check('games.json schema', () => {
     if (g.activeCoverType === undefined) warn(where, '`activeCoverType` not set (launcher falls back to default)');
     else if (!COVER_TYPES.has(g.activeCoverType)) {
       fail(where, `activeCoverType "${g.activeCoverType}" not one of ${[...COVER_TYPES].join('/')}`);
+    }
+
+    // bonus covers (achievement-unlocked art; file existence is checked in `covers`)
+    if (g.bonusCovers !== undefined) {
+      if (!Array.isArray(g.bonusCovers)) fail(where, '`bonusCovers` must be an array');
+      else {
+        const achIds = new Set((Array.isArray(g.achievements) ? g.achievements : []).map(a => a && a.id));
+        const ids = new Set(), names = new Set();
+        for (const b of g.bonusCovers) {
+          const bid = b && typeof b.id === 'string' ? b.id : '?';
+          if (!b || !/^bonus_[a-z0-9_]+$/.test(bid)) { fail(where, `bonus cover id "${bid}" must match ^bonus_[a-z0-9_]+$`); continue; }
+          if (ids.has(bid)) fail(where, `duplicate bonus cover id "${bid}"`);
+          ids.add(bid);
+          if (typeof b.name !== 'string' || !b.name.trim()) fail(where, `bonus cover "${bid}" missing \`name\``);
+          else if (names.has(b.name)) fail(where, `duplicate bonus cover name "${b.name}"`);
+          else names.add(b.name);
+          if (!achIds.has(b.achievement)) fail(where, `bonus cover "${bid}" achievement "${b.achievement}" is not one of this game's achievements`);
+        }
+      }
     }
 
     // leaderboard
@@ -385,6 +404,13 @@ check('covers', () => {
   for (const id of ids) {
     for (const suffix of ['.svg', '.default.svg']) {
       if (!coverSet.has(id + suffix)) fail(`covers/${id}${suffix}`, 'missing cover file');
+    }
+  }
+  // Bonus cover art — COVER_FILES is a readdir, so `has` is an exact-case match.
+  for (const g of GAMES) {
+    for (const b of (g && Array.isArray(g.bonusCovers) ? g.bonusCovers : [])) {
+      const f = `${g.id}.${b && b.id}.svg`;
+      if (!coverSet.has(f)) fail(`covers/${f}`, `missing bonus cover art (games.json:${g.id} bonusCovers)`);
     }
   }
 
@@ -527,7 +553,7 @@ check('achievements & stats', () => {
 /* ── 6. JavaScript syntax ────────────────────────────────────────────────── */
 const STANDALONE_JS = [
   'main.js', 'preload.js', 'renderer.js', 'feedback.js',
-  'leaderboard-sdk.js', 'lobby-sdk.js', 'playerdata-store.js',
+  'leaderboard-sdk.js', 'lobby-sdk.js', 'playerdata-store.js', 'bonus-cover-popup.js',
   'web/web-shim.js', 'web/gamesdk-web.js', 'web/console-redirect.js', 'web/build-site.mjs',
 ];
 
@@ -669,7 +695,7 @@ check('dependencies & build.files', () => {
 const ROOT_ALWAYS = new Set([
   // launcher
   'index.html', 'splash.html', 'style.css', 'renderer.js', 'preload.js', 'main.js',
-  'feedback.js', 'leaderboard-sdk.js', 'lobby-sdk.js', 'playerdata-store.js',
+  'feedback.js', 'leaderboard-sdk.js', 'lobby-sdk.js', 'playerdata-store.js', 'bonus-cover-popup.js',
   // data
   'games.json', 'changelog.json', 'playerdata.json', 'firestore.rules',
   'package.json', 'package-lock.json',
@@ -721,7 +747,8 @@ check('vendored engines', () => {
 
   for (const g of LOCAL_GAMES) {
     const html = gameHtml(g); if (!html) continue;
-    for (const m of html.matchAll(ENGINE_CDN)) fail(g.fileName, `loads ${m[0]} from a CDN — vendor it (CLAUDE.md "Vendored engines")`);
+    // a /wiki/ page is docs (three's own comments link the TSL wiki in bundled builds), never a loadable engine
+    for (const m of html.matchAll(ENGINE_CDN)) if (!m[0].includes('/wiki/')) fail(g.fileName, `loads ${m[0]} from a CDN — vendor it (CLAUDE.md "Vendored engines")`);
     for (const m of html.matchAll(/\.\/vendor\/[^"'`\s)]+/g)) if (!m[0].endsWith('/')) want(g.fileName, m[0].slice(2));
     // importmap prefixes pointing into vendor/ (e.g. "three/addons/") → every import that uses them
     for (const b of html.matchAll(/<script[^>]*type=["']importmap["'][^>]*>([\s\S]*?)<\/script>/gi)) {
