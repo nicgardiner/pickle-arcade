@@ -11,8 +11,8 @@ function rep(from, to) {
 }
 
 // menu: the Quit button becomes the library's Exit Game (confirmed)
-rep(`<button class="mbtn" data-action="exit">Quit</button>`,
-    `<button class="mbtn danger" id="gl-exit-btn" data-action="glexit">Exit Game</button>`);
+rep(`<button class="bye" data-action="exit">Quit</button>`,
+    `<button class="bye" id="gl-exit-btn" data-action="glexit">Exit Game</button>`);
 
 // confirm-dialog convention: cancel left, confirm right
 rep(`<div class="ovfoot"><button class="primary" data-action="quityes">Leave</button><button data-action="quitno">Keep playing</button></div>`,
@@ -35,8 +35,8 @@ rep(`addEventListener('keydown',e=>{ if((e.key==='f'||e.key==='F')&&`,
 
 // online: Play online opens the library's LobbySDK room browser (handler in GLUE); without the
 // SDK (standalone file) it falls back to Jertal's copy-paste Direct Connect screen
-rep(`<button class="mbtn" data-action="goto" data-s="online">Play online</button>`,
-    `<button class="mbtn" data-action="glonline">Play online</button>`);
+rep(`<button data-action="goto" data-s="online">Play online</button>`,
+    `<button data-action="glonline">Play online</button>`);
 // backing out of the online crown select must actually hang up, not just forget the role
 rep(`if(s==='menu'){ NET.role=null;`, `if(s==='menu'){ if(NET.ch) netLeave(); NET.role=null;`);
 
@@ -130,9 +130,6 @@ rep(`(function(){ const go=()=>{ goFullscreen();
     removeEventListener('pointerdown',go,true); removeEventListener('keydown',go,true); };
   addEventListener('pointerdown',go,true); addEventListener('keydown',go,true); })();`, ``);
 
-// Compendium: left click opens the inspector too (handler is in GLUE)
-rep(`<span>Right-click a card to see it full size · hover`, `<span>Click a card to see it full size · hover`);
-
 // styles for the added pieces
 rep(`</style>\n</head>`, `/* Pickle Game Library */
 .glvol{width:110px;margin-left:10px;vertical-align:middle;accent-color:var(--gold);cursor:pointer}
@@ -141,10 +138,9 @@ rep(`</style>\n</head>`, `/* Pickle Game Library */
 .mbtn.primary:hover,.mbtn.danger:hover{filter:brightness(1.2);color:#fff}
 .mbtn.primary:hover{box-shadow:0 0 18px rgba(232,194,106,.45),0 4px 10px rgba(0,0,0,.5)}
 .mbtn.danger:hover{border-color:var(--danger);box-shadow:0 0 18px rgba(255,107,74,.45),0 4px 10px rgba(0,0,0,.5)}
-.galgrid .c{cursor:zoom-in}
-#gl-exit-confirm{position:fixed;inset:0;z-index:1000;align-items:center;justify-content:center;background:rgba(8,5,4,.72)}
-#gl-player-chip{position:fixed;left:18px;top:14px;z-index:900;align-items:center;gap:8px;font-family:Cinzel,Georgia,serif;
-  font-size:13px;letter-spacing:.14em;color:var(--parch);opacity:.72;pointer-events:none;text-shadow:0 2px 6px #000}
+#gl-exit-confirm{position:fixed;inset:0;z-index:1000;align-items:center;justify-content:center;background:rgba(3,5,12,.74);backdrop-filter:blur(7px)}
+#gl-player-chip{position:fixed;left:34px;top:28px;z-index:200;align-items:center;gap:9px;font-family:Cinzel,Georgia,serif;
+  font-size:17px;letter-spacing:.03em;color:#d9d2c1;pointer-events:none;text-shadow:0 2px 6px #000}
 </style>
 </head>`);
 
@@ -152,7 +148,7 @@ rep(`</style>\n</head>`, `/* Pickle Game Library */
 const GLUE = `
 <!-- Pickle Game Library: exit confirm, player chip, volume, stats & achievements -->
 <div id="gl-player-chip" style="display:none"></div>
-<div id="gl-exit-confirm" style="display:none"><div class="ovbox">
+<div id="gl-exit-confirm" class="mm" style="display:none"><div class="ovbox">
   <h3>EXIT GAME?</h3>
   <p class="ovtext">The window closes. A game in progress is not saved.</p>
   <div class="ovfoot"><button id="gl-exit-no">Cancel</button><button class="primary" id="gl-exit-yes">Exit</button></div>
@@ -187,12 +183,6 @@ const GLUE = `
     LobbySDK.openLobby();
   });
 
-  // Compendium: left click opens the card inspector, same as the game's right click
-  document.addEventListener('click',function(e){
-    if(UI.screen!=='cards'||INSP.classList.contains('open')) return;
-    var el=e.target.closest&&e.target.closest('.galgrid .c[data-cid],.galgrid .c[data-kid]');
-    if(el) openInspect(el);
-  });
   ov.addEventListener('click',function(e){ if(e.target===ov) hide(); });
   document.getElementById('gl-exit-yes').addEventListener('click',function(){ try{ MUSIC.halt(); }catch(e){} window.close(); });
   document.addEventListener('keydown',function(e){
@@ -222,7 +212,9 @@ const GLUE = `
     yoren:'wins_yoren',fjord:'wins_fjord',alutep:'wins_alutep'};
   function seat(){ if(UI.hotseat) return -1; if(NET.role) return NET.role==='host'?0:1; return 0; }
   function watch(){
-    chip.style.display=chipOn&&UI.screen==='menu'&&!INTRO.active?'inline-flex':'none';
+    // the chip lives outside the stage, so it takes the stage's scale itself; the settings dialog covers it
+    chip.style.zoom=String(UI.scale||1);
+    chip.style.display=chipOn&&UI.screen==='menu'&&!INTRO.active&&!UI.settings?'inline-flex':'none';
     var SDK=window.GameSDK, g=UI.game; if(!SDK||!g||UI.screen!=='game') return;
     var s=g.s, me=seat();
     if(me>=0){

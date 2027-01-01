@@ -1,6 +1,6 @@
 # starfall — Dev Log
 
-**Status:** Published (onboarded 2026-09-30). Root `starfall.html` is GENERATED from `source/starfall-standalone.html` by `patch.mjs` — never edit the root file.
+**Status:** Published (onboarded 2026-09-30). Menu and Compendium redesign sent to Nic 2026-12-30, waiting for review. Root `starfall.html` is GENERATED from `source/starfall-standalone.html` by `patch.mjs` — never edit the root file.
 
 ## Now
 
@@ -9,6 +9,7 @@
 - [ ] Left deliberately (Nic's call, 2026-09-30): host doesn't validate guest prompt answers (dupes, min/max, option index) or declare mode; a double-click can send two resumes; Kaede's log line names the card taken into hand
 
 ## Done
+- 2026-12-30 — menu refresh (nothing in a game changed): main menu with rotating king paintings (`MENU`), Compendium rebuilt as a realm rail + painted realm openings + a per-card reading page (`GAL.show/step/close`, `galPageHTML`), How to play on the same `.folio` layout, new picker placards with art, restyled settings/exit/online; rules-page star plates readable again and no longer throw on hover
 - 2026-11-02 — Compendium sizing pass: Everything/Units views size cards from viewport HEIGHT so banner + 2 rows + next banner + half a card fit (`(100vh - 498px)/3.75`); each realm = `.galrow` of crown + courtiers, then a `.galrow` of units (units alone split ceil(n/2), extra on top); Kings/Courtiers filters use `.galgrid.big` (width-sized, ~204px at 1600w)
 - 2026-11-02 — Compendium restyle: each realm wraps into two centered rows (`--cols` = ceil(n/2) inline on `.galgrid`, card width `--gw` sized for 6 per row, max 232px), medallion section banners, caption pills under cards, hover lift, and the star-level filter is now a coin selector (`.starpick`/`.sptrack`/`.spo`) instead of chips
 - 2026-11-02 — readability pass: every dim brown/grey text color in source CSS brightened (star tooltip "INACTIVE — NEEDS…" line, inspector/gallery/setup footers, phase labels, pile notes, empty-slot labels, net box hints) and `--muted` #a3947a → #bcad8e
@@ -19,6 +20,8 @@
 - 2026-09-30 — onboarding: exit confirm, player chip, volume sliders, menu hover, 5 stats + per-king win stats, 8 achievements, covers (yours as Classic)
 
 ## Notes
+**Menus vs. table:** `render()` puts `.mm` on the stage of every non-game screen and all menu CSS hangs off it (or off menu-only classes). The pause / settings / leave boxes are shared markup: `.ovbox` alone is the in-game look, `.mm .ovbox` the menu look. Menu sizes are stage pixels (1600x900); don't use vw/vh there, `fit()` already zooms the stage. The opening's title (`.intro .title`) shares one CSS rule with `.menuwrap h1` so it lands exactly on it; `MENU.dress()` hangs the paintings before the opening lifts.
+
 **A new build:** copy your standalone HTML over `source/starfall-standalone.html`, then from the repo root:
 ```
 node partners/build.mjs jertal starfall
