@@ -1,46 +1,38 @@
-# Black Knight — how updates work (it's different)
+# Black Knight
 
-Black Knight is an **external** game (`"external": true` in `entry.json`). Its build is ~90 MB, too big for git, so
-there is no `source/` and no `patch.mjs` here, and the repo never contains the HTML. The launcher downloads the file
-from a GitHub release asset on first play and checks it against the sha256 in `entry.json`; the website build does
-the same when it bundles it. The asset ships exactly as you built it — the library adds no integration layer.
+A normal bundled game since 2.0: the launcher ships it like every other game. (Up to 1.x it was ~90 MB and was downloaded
+separately from a GitHub release. 2.0 is 2.7 MB, so that is no longer needed.)
 
-This folder holds only what IS in git: `entry.json` (its games.json entry), `covers/`, this README, `DEVLOG.md`,
-`get-current.mjs`, and `SUBMISSION.json` when you send a new build.
+The game id stays `black_knight_16`, which is what stats, achievements and covers are stored under. Only the shipped file is
+called `black_knight.html`, because the repo's `.gitignore` and the installer's exclusion list still name the old
+`black_knight_16.html`.
 
-## Sending a new build
+## Working on it
 
-1. Get the build the library ships today, if you want to start from it:
-   ```
-   node partners/jertal/black_knight_16/get-current.mjs
-   ```
-   It downloads `entry.json`'s `download.url` into `work/black_knight_16.html` and checks the sha256.
-   `work/` is gitignored — edit or rebuild there freely.
-2. Host your new build as a **release asset on your own GitHub repo** (any repo of yours; a release with the
-   `.html` attached). Copy the asset's download URL.
-3. Hash it: `node -e "console.log(require('crypto').createHash('sha256').update(require('fs').readFileSync('work/black_knight_16.html')).digest('hex'))"`
-   (from this folder), or `certutil -hashfile work\black_knight_16.html SHA256` on Windows.
-4. Write `SUBMISSION.json` here:
-   ```json
-   {
-     "url": "https://github.com/<you>/<repo>/releases/download/<tag>/black_knight_16.html",
-     "sha256": "<64 hex chars>",
-     "notes": "what changed in this build"
-   }
-   ```
-5. Open the PR as usual (`[jertal] Update Black Knight`). Do **not** edit `download` in `entry.json` yourself —
-   it must keep pointing at the copy Nic hosts.
+```
+cd partners/jertal/black_knight_16/source
+npm install          # first time only
+npm run build        # writes source/game.html
+npm test             # rule checks
+npm run sim          # balance: win rates by class, pact and quest
+npm run cards        # balance: how much each card helps
+```
+Then, from the repo root:
+```
+node partners/build.mjs jertal black_knight_16     # source/game.html -> root black_knight.html, covers, games.json
+npm test
+```
+Always run `npm run build` first: the arcade ships `source/game.html`, not the files in `src/`. Then play it from the Dev
+Shelf and use **Request update**, like any other game.
 
-## What Nic does with it
+| File | What it holds |
+|---|---|
+| `source/src/data.js` | every number: cards, enemies, classes, pacts, floors |
+| `source/src/story.js` | quests and mysteries |
+| `source/src/engine.js` | the rules, with no drawing code |
+| `source/src/style.css`, `*.jsx` | the look and the screens |
+| `source/src/app.jsx` | saving, settings, stats and achievements, exit confirm, player chip |
+| `source/assets/` | art (AVIF) and fonts |
 
-Downloads your asset, verifies the sha256, plays it, then re-hosts it on the pickle-arcade releases as
-`game-black-knight-vN` (N = next version) and updates `download.url`, `download.sha256` (and `installSizeMB`) in
-`entry.json`, then runs `node partners/build.mjs jertal black_knight_16` and deletes `SUBMISSION.json`. The website
-picks it up on the next deploy; installed launchers get the new games.json with the next launcher release, notice the
-changed sha256 and re-download the game.
-
-## Stats and achievements
-
-The library can only track what the game itself reports through `window.GameSDK` (feature-check it — it is undefined
-when the file is opened on its own). Ids must be declared in `entry.json`'s `stats` / `achievements`. The verifier
-(`npm test`) can't read an external file, so double-check the ids by hand.
+Every text is an `[English, Portuguese]` pair. The Pickle layer is part of the source, so `patch.mjs` only copies the build
+and checks that the layer is still in it.

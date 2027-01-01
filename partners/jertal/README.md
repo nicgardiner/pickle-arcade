@@ -14,7 +14,7 @@ the rulebook for the folder itself.
 | `starfall` | StarFall | bundled |
 | `pippin` | Pippin | bundled |
 | `galaxy_rush` | Galaxy Rush | bundled |
-| `black_knight_16` | Black Knight | external release asset — different flow, see below |
+| `black_knight_16` | Black Knight | bundled, built from source — see below |
 
 ## Folder layout
 
@@ -48,7 +48,7 @@ partners/jertal/<gameId>/
 ### Generated files — never edit by hand
 `node partners/build.mjs jertal [<gameId> ...]` produces, from your folders:
 - the root game file for each bundled game (`stations.html`, `blackout.html`, `roblins.html`,
-  `starfall.html`, `pippin.html`),
+  `starfall.html`, `pippin.html`, `black_knight.html`),
 - the matching files in root `covers/`,
 - your entries inside root `games.json`.
 
@@ -184,9 +184,9 @@ referencing it). Only Nic edits `preload.js`, so:
 
 ## Black Knight (`black_knight_16`)
 
-Black Knight isn't bundled: it is a separate GitHub release asset the launcher downloads on demand,
-so its folder has no `source/` or `patch.mjs`. Its flow — fetching the current build, submitting a
-new one through `SUBMISSION.json` — is described in `partners/jertal/black_knight_16/README.md`.
+Black Knight is bundled like the rest, but its `source/` is a small project that has to be built first: run
+`npm run build` in `source/`, which writes the `source/game.html` that `patch.mjs` ships as root `black_knight.html`.
+See `partners/jertal/black_knight_16/README.md`.
 
 ## Asking for things outside this folder
 

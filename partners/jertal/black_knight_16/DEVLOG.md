@@ -1,18 +1,24 @@
 # black_knight_16 — Dev Log
 
-**Status:** Published as an external release asset (`game-black-knight-v2`). Updates go through `SUBMISSION.json` — see README.md.
+**Status:** 2.0 sent to Nic as a normal bundled game (no longer an external release asset). Waiting for review.
 
 ## Now
 
 ## Next
-- [ ] Start your next build from v2 (`get-current.mjs` fetches it) or carry its `FloorClearScreen` last-floor branch over, or the ending is lost again
-- [ ] `runStats.startTime` is never set, so the Game Over summary always reads "0m 0s"
+- [ ] After Nic merges: sync the fork and play one run in the real launcher
 
 ## Done
+- 2026-12-30 — Back to a normal bundled game, now that it is small enough: ships as `black_knight.html`, `external`/`download` dropped from entry.json, `patch.mjs` added, `get-current.mjs` removed
+- 2026-12-30 — **2.0**, rebuilt from a clean source project in `source/` (see README.md):
+  - Look: parchment, gold and crimson over brightened floor art, much larger text that scales with the window, drawn icons, numbers and hits shown on the fighters instead of a combat log. Story, mystery and card text cut to short lines, EN and PT-BR.
+  - Size: 89.3 MB → 2.65 MB (AVIF art; React and the fonts are bundled, so it runs offline).
+  - Fixed rules: draw cards replaced the hand; multi-hit moves hit once; levels never went up; cards were lost or doubled between enemies; the Warchief never stopped using War Cry; Exposed, Weakened and several enemy traits did nothing; mystery text could differ from the result; Game Over summary was empty; some fights never ended.
+  - Balance: every class, pact, quest and card tuned with `test/sim.mjs`. The test bot wins 28–43% by class.
+  - New: potion belt (3), 1 Mana every turn so every class can cast, true damage shown on enemy intents, pick 1 of 3 cards, travel through cleared rooms, keys 1–0 / E / arrows.
+  - 1.x settings, bestiary and saves carry over (a saved run restarts at the top of its floor). Same stat and achievement ids.
 - 2026-12-09 — v2 (Nic's side): beating the Floor 6 boss now shows a VICTORY screen + Return to Title (clears the run save) instead of "Descend to Floor 7" and a blank floor. `FloorClearScreen` branches when `FLOOR_THEMES[state.floor+1]` is missing; two PT strings added
 - 2026-10-03 — partner folder created (partner portal): entry.json, covers, README.md, get-current.mjs
 
 ## Notes
-The shipped build is byte-identical to the release asset (sha256 in `entry.json`). Its Forge confirm has confirm-on-left,
-against the library's cancel-left / confirm-right rule — it was left alone because changing it needs a new build from you.
-React/Babel load from unpkg, so the game needs internet; bundling them is a candidate for your next build.
+Balance numbers come from a bot (a small look-ahead player), so read them as a comparison between options, not as real players' win rates.
+Test menu: Ctrl+Shift+D (jump to any fight or room).
