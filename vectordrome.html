@@ -330,9 +330,89 @@
   /* pointer-lock fallback: the lock hides the cursor itself, this covers the frame either
      side of the transition (and any embedder that renders its own cursor). */
   html.vd-locked, html.vd-locked *{cursor:none !important}
+
+  /* gamepad: hidden cursor, a lit focus on the pad-selected pill, key labels swapped */
+  html.vd-pad, html.vd-pad *{cursor:none !important}
+  html.vd-pad .opt.pad-focus{outline:none;border-color:var(--a2);color:#fff;
+    box-shadow:0 0 14px var(--a2s) inset,0 0 14px var(--a2s)}
+  html.vd-pad .launch.pad-focus{outline:none;border-color:var(--a2);color:#fff;
+    text-shadow:0 0 4px #fff,0 0 16px var(--a2),0 0 34px var(--a2s);transform:scale(1.045)}
+  .pad-only{display:none} html.vd-pad .pad-only{display:inline} html.vd-pad .kb-only{display:none}
+  .vd-ctl-toggle{display:flex;justify-content:center;gap:9px;margin-top:22px}
+  .vd-ctl-toggle .opt.sel{border-color:var(--a1);color:#e6fbff;box-shadow:0 0 14px var(--a1f) inset,0 0 12px var(--a1f)}
 </style>
 </head>
 <body>
+<!-- SPLASH (generated: _dev/splash) -->
+<style>
+#splash { --s: clamp(7px, min(1vw, 1.7778vh), 40px); position: fixed; inset: 0; z-index: 2147483000; overflow: hidden; cursor: none; display: grid; place-items: center; transform: none; font: 400 var(--s)/1 system-ui, sans-serif; background: radial-gradient(circle at 50% 50%, #082430, #000204 80%); }
+#splash * { box-sizing: border-box; margin: 0; padding: 0; }
+#splash .sp-box { position: relative; font-size: calc(var(--s) * 1.5); }
+#splash .sp-box * { position: absolute; display: block; max-width: none; max-height: none; min-width: 0; overflow: visible; }
+#splash .sp-by { position: absolute; left: 0; right: 0; top: 66%; text-align: center; white-space: nowrap; font: 600 max(16px, calc(var(--s) * 1.35))/1.2 system-ui, sans-serif; }
+#splash.go { animation: sp-out .22s ease-in both; }
+@keyframes sp-out { to { opacity: 0; } }
+@keyframes sp-spin { to { transform: rotate(1turn); } }
+@keyframes sp-bob { 0%, 100% { transform: translateY(.3em); } 50% { transform: translateY(-.3em); } }
+@keyframes sp-blink { 50% { opacity: .15; } }
+#splash .sp-rg{animation:spk-rg 1.600s cubic-bezier(.5,0,.9,.6) infinite}#splash .sp-vs{animation:spk-vs 1.300s ease-in-out infinite alternate}
+@keyframes spk-rg{0%{transform:scale(.05);opacity:0}30%{opacity:.7}85%{opacity:.9}100%{transform:rotate(20deg);opacity:0}}@keyframes spk-vs{from{transform:translateX(-1em) rotate(-14deg)}to{transform:translateX(1em) rotate(14deg)}}
+</style>
+<div id="splash" data-min="500" data-out="230" role="status" aria-label="Loading"><div class="sp-box" style="width:10em;height:10em"><svg class="sp-rg" viewBox="0 0 100 100" style="left:0em;top:0em;width:10em;height:10em;animation-delay:0s"><path fill="none" stroke="#38e1ff" stroke-width="1.400" d="M98.0 50.0L91.6 74.0L74.0 91.6L50.0 98.0L26.0 91.6L8.4 74.0L2.0 50.0L8.4 26.0L26.0 8.4L50.0 2.0L74.0 8.4L91.6 26.0Z"/></svg><svg class="sp-rg" viewBox="0 0 100 100" style="left:0em;top:0em;width:10em;height:10em;animation-delay:-0.4s"><path fill="none" stroke="#38e1ff" stroke-width="1.400" d="M98.0 50.0L91.6 74.0L74.0 91.6L50.0 98.0L26.0 91.6L8.4 74.0L2.0 50.0L8.4 26.0L26.0 8.4L50.0 2.0L74.0 8.4L91.6 26.0Z"/></svg><svg class="sp-rg" viewBox="0 0 100 100" style="left:0em;top:0em;width:10em;height:10em;animation-delay:-0.8s"><path fill="none" stroke="#38e1ff" stroke-width="1.400" d="M98.0 50.0L91.6 74.0L74.0 91.6L50.0 98.0L26.0 91.6L8.4 74.0L2.0 50.0L8.4 26.0L26.0 8.4L50.0 2.0L74.0 8.4L91.6 26.0Z"/></svg><svg class="sp-rg" viewBox="0 0 100 100" style="left:0em;top:0em;width:10em;height:10em;animation-delay:-1.2000000000000002s"><path fill="none" stroke="#38e1ff" stroke-width="1.400" d="M98.0 50.0L91.6 74.0L74.0 91.6L50.0 98.0L26.0 91.6L8.4 74.0L2.0 50.0L8.4 26.0L26.0 8.4L50.0 2.0L74.0 8.4L91.6 26.0Z"/></svg><svg class="sp-vs" viewBox="0 0 20 26" style="left:4em;top:6.6em;width:2em;height:2.6em;"><path d="M10 1L19 25L10 19L1 25Z" fill="#0a1a24" stroke="#ff5fd2" stroke-width="1.600" stroke-linejoin="round"/></svg></div></div>
+<script>
+// Loading screen core (same in every game; source: _dev/splash/core.js). The markup above is on screen from the first
+// paint and lifts by itself once the page has loaded and drawn a few frames (data-on="selector": also wait for that element;
+// data-manual: the game calls SPLASH.done()). CSS animations named sp-load* are progress: done() runs them quickly to their
+// end, adds .go (the fade), then removes everything after data-out ms. Any key, click or pad button skips the data-min
+// wait. While it is up no key, click or pad button reaches the game.
+window.SPLASH = (() => {
+  const el = document.getElementById('splash'), RUN = 200, eat = ['keydown', 'keyup', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend', 'wheel'];
+  let t0 = performance.now(), ready = false, skipped = false, going = false, loaded = false, n = 0, held = false, modal = null;
+  // Outside <body> (some games move everything in it into a scaled stage) and in the top layer (nothing draws above it).
+  const raise = () => { if (!el.showPopover) return; el.popover = 'manual'; if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); };
+  el.style.cssText += ';width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;padding:0';
+  document.documentElement.append(el);
+  raise();
+  requestAnimationFrame(() => { t0 = performance.now(); });
+  const pads = navigator.getGamepads ? navigator.getGamepads.bind(navigator) : () => [], pressed = () => [...pads()].some((p) => p && p.buttons.some((b) => b.pressed));
+  navigator.getGamepads = () => (SP.up || (held && (held = pressed())) ? [] : pads());   // a button held through the lift counts once let go
+  const hush = (e) => { e.stopImmediatePropagation(); if (e.type === 'keydown' || e.type === 'pointerdown') SP.skip(); };
+  const end = () => { if (!SP.up) return; held = pressed(); SP.up = false; for (const t of eat) removeEventListener(t, hush, true); el.remove(); };
+  const go = () => {
+    if (going || !ready) return;
+    const wait = skipped ? 0 : t0 + +el.dataset.min - performance.now();
+    if (wait > 0) return void setTimeout(go, wait);
+    going = true;
+    let run = 0;
+    for (const a of el.getAnimations({ subtree: true })) {
+      const left = /^sp-load/.test(a.animationName) ? a.effect.getComputedTiming().endTime - a.currentTime : 0;
+      if (left > RUN) { a.updatePlaybackRate(left / RUN); run = RUN; }
+    }
+    setTimeout(() => {
+      el.classList.add('go');
+      setTimeout(end, +el.dataset.out);
+    }, run);
+  };
+  const SP = { up: true, skip() { skipped = true; go(); }, done() { if (ready) return; ready = true; go(); }, end };
+  for (const t of eat) addEventListener(t, hush, { capture: true, passive: false });
+  if ('manual' in el.dataset) addEventListener('error', () => { if (!ready) end(); });   // a game that failed to start can't call done()
+  addEventListener('load', () => { loaded = true; });
+  addEventListener('DOMContentLoaded', () => setTimeout(() => { loaded = true; }, 2500));   // offline, a web font can hold 'load' back
+  requestAnimationFrame(function tick() {
+    if (!SP.up) return;
+    requestAnimationFrame(tick);
+    const m = document.querySelector('dialog:modal');   // a <dialog> the game opened meanwhile went on top: go back over it
+    if (m && m !== modal) { modal = m; raise(); }
+    if (!skipped && pressed()) SP.skip();
+    if ('manual' in el.dataset || !loaded) return;
+    if (el.dataset.on && performance.now() - t0 < 15000 && !document.querySelector(el.dataset.on)) return;
+    if (++n > 4) SP.done();
+  });
+  return SP;
+})();
+</script>
+<script>for (let i = 0; i < 4; i++) document.write('<scr' + 'ipt src="data:text/javascript,' + i + '"></scr' + 'ipt>');</script>
+<!-- /SPLASH -->
 <div id="stage"><canvas id="cv"></canvas></div>
 
 <div id="scr-title" class="screen on">
@@ -387,7 +467,7 @@
   <div class="opts" style="margin-top:9px">
     <button type="button" class="opt" id="pa-endrun">&#x2715; EXIT RUN</button>
   </div>
-  <div class="hint blink">PRESS <kbd>ESC</kbd> OR <kbd>P</kbd> TO RESUME</div>
+  <div class="hint blink">PRESS <span class="kb-only"><kbd>ESC</kbd> OR <kbd>P</kbd></span><span class="pad-only"><kbd>B</kbd></span> TO RESUME</div>
 </div>
 
 <div id="scr-over" class="screen">
@@ -451,6 +531,17 @@
         <b><kbd>M</kbd></b><span>Mute audio.</span>
         <b><kbd>C</kbd></b><span>Steady cam &mdash; the world rolls, the camera stays upright.</span>
         <b><kbd>X</kbd></b><span>Mouse steer &mdash; move the mouse left and right to fly, hold a button to boost. Keys keep working.</span>
+      </div>
+      <div class="vd-help-keys" id="vd-keys-pad" style="display:none">
+        <b><kbd>L STICK</kbd> / <kbd>D-PAD</kbd></b><span>Hold to steer.</span>
+        <b><kbd>A</kbd> / <kbd>RT</kbd></b><span>Hold to boost &mdash; 50% faster. Steering does not speed up with you, so the gaps come at you harder.</span>
+        <b><kbd>A</kbd></b><span>Launch a run.</span>
+        <b><kbd>MENU</kbd></b><span>Pause.</span>
+        <b><kbd>B</kbd></b><span>Back.</span>
+      </div>
+      <div class="vd-ctl-toggle" id="vd-ctl-toggle" style="display:none">
+        <button type="button" class="opt" data-ctl="kb">KEYBOARD &amp; MOUSE</button>
+        <button type="button" class="opt" data-ctl="pad">CONTROLLER</button>
       </div>
     </div>
     <div class="gl-dlg-row">
@@ -520,7 +611,7 @@
   var STEPS_PER_BAR = 16;
 
   var LOOKAHEAD_MS = 25;         // scheduler wake interval
-  var SCHEDULE_AHEAD = 0.12;     // seconds of audio scheduled in advance
+  var SCHEDULE_AHEAD = 1.2;      // seconds of audio scheduled in advance (a frozen page cuts no hole in it)
   var START_LATENCY = 0.06;      // small pad so the first step isn't late
   var SWING = 0.13;              // fraction of a 16th; odd 16ths only
 
@@ -671,6 +762,7 @@
   // Release every node of a voice once its source has ended. This is the
   // only thing standing between us and an unbounded node graph.
   function autoRelease(source, nodes) {
+    if (writing !== null && nodes.length) written.push({ n: writing, out: nodes[nodes.length - 1] });
     source.onended = function () {
       for (var i = 0; i < nodes.length; i++) {
         try { nodes[i].disconnect(); } catch (e) {}
@@ -784,6 +876,8 @@
   /* Voices                                                              */
   /* ------------------------------------------------------------------ */
 
+  var kicks = [];                // when the written kicks sound (the duck follows them)
+
   function playKick(t, accent) {
     var osc = ctx.createOscillator();
     var g = ctx.createGain();
@@ -813,6 +907,7 @@
     autoRelease(n, [nf, ng]);
 
     // Sidechain pump on everything except the kick itself.
+    kicks.push(t);
     var d = duckGain.gain;
     d.cancelScheduledValues(t);
     d.setValueAtTime(1, t);
@@ -958,6 +1053,32 @@
     }
   }
 
+  // The loop's notes that have not sounded yet: { n: 16th index, out: the voice's last node }.
+  var written = [], writing = null, writtenIntensity = 0;
+
+  /** Notes from 16th `from` on are never heard; the duck they wrote goes with them. */
+  function cutNotes(from) {
+    written = written.filter(function (v) {
+      if (v.n >= from) v.out.disconnect();
+      return v.n < from;
+    });
+    var d = duckGain.gain, k = -1;
+    kicks = kicks.filter(function (at) { return at < stepTime(from) - 1e-6; });
+    if (kicks.length) k = kicks[kicks.length - 1];
+    d.cancelScheduledValues(stepTime(from));
+    if (k + SPB * 0.62 >= stepTime(from)) d.linearRampToValueAtTime(1, k + SPB * 0.62);   // the pump under way finishes
+  }
+
+  /** The zone or the speed changed: what is written but not heard yet is written again, so the
+      loop answers at once although it is scheduled SCHEDULE_AHEAD in front. */
+  function rewrite() {
+    if (!playing || !ready) return;
+    writtenIntensity = intensity;
+    var from = Math.max(stepBase, Math.ceil(stepBase + (ctx.currentTime + 0.02 - startCtxTime) / S16));
+    if (from < step) { cutNotes(from); step = from; }
+    tick();
+  }
+
   function tick() {
     if (!playing || !ctx) return;
     var t = ctx.currentTime;
@@ -970,11 +1091,17 @@
       step += Math.floor(behind / S16);
     }
 
+    var heard = Math.floor(stepBase + (t - startCtxTime) / S16) - 1;
+    written = written.filter(function (v) { return v.n >= heard; });
+    kicks = kicks.filter(function (at) { return at > t - SPB; });
+
     var horizon = t + SCHEDULE_AHEAD;
     var guard = 0;
     while (stepTime(step) < horizon && guard++ < 64) {
       var when = stepTime(step);
+      writing = step;
       if (when >= t - 0.005) scheduleStep(step, when);
+      writing = null;
       step++;
     }
   }
@@ -1031,7 +1158,7 @@
   /* ------------------------------------------------------------------ */
   /* song.get() hands out every pattern the scheduler reads, in one plain
      JSON-able object; song.set(def) puts an edited one back, live, without
-     stopping the transport. The Beat Lab editor (_dev/beatlab) drives the
+     stopping the transport. The Beat Lab editor (_dev/beat-lab) drives the
      engine entirely through these three calls, which is what makes it
      reusable: any other procedural soundtrack that exposes the same
      `song` object can be loaded into the same editor.
@@ -1132,6 +1259,7 @@
     bpm = Math.max(40, Math.min(240, +bpm || BPM));
     if (bpm === BPM) return;
     if (playing && ready) {
+      cutNotes(stepBase + (ctx.currentTime - startCtxTime) / S16);
       beatBase = rawBeat();
       stepBase = Math.ceil(beatBase * 4 - 1e-6);
       beatBase = stepBase / 4;
@@ -1196,6 +1324,7 @@
 
     applyZoneMaterial();   // curArp points INTO ARP_PATTERNS — re-resolve it
     applyMix();
+    rewrite();
     return getSong();
   }
 
@@ -1266,6 +1395,7 @@
 
   function stop() {
     if (!playing) return;
+    cutNotes(stepBase + (ctx.currentTime - startCtxTime) / S16);
     beatBase = rawBeat();
     playing = false;
     if (timerId !== null) { global.clearInterval(timerId); timerId = null; }
@@ -1320,6 +1450,7 @@
     zone = z;
     applyZoneMaterial();
     applyMix();
+    rewrite();
   }
 
   function setIntensity(x) {
@@ -1327,6 +1458,7 @@
     if (Math.abs(x - intensity) < 0.005) return;   // cheap dead-band
     intensity = x;
     applyMix();
+    if (Math.abs(x - writtenIntensity) > 0.1) rewrite();   // the notes' own brightness and ghost hats
   }
 
   /* Player volume, 0..1. Mute is just volume 0; unmute restores the last non-zero level. */
@@ -1928,7 +2060,7 @@
     suspend: function () { if (ready && ctx.state === 'running') { try { ctx.suspend(); } catch (e) {} } },
     resume: function () { if (ready && ctx.state === 'suspended') { try { ctx.resume(); } catch (e) {} } },
 
-    // Editable loop data — see "Song definition API" above. Used by _dev/beatlab.
+    // Editable loop data — see "Song definition API" above. Used by _dev/beat-lab.
     song: {
       get: getSong,
       set: setSong,
@@ -2314,20 +2446,138 @@ const Input = {
   left: false, right: false,
   boost: false,         // W / Up held — forward boost (see SIM.boost)
   mboost: false,        // mouse button held — same boost, mouse-steer mode only
-  boosting(){ return this.boost || this.mboost; },
+  boosting(){ return this.boost || this.mboost || Pad.boost; },
   mouse: 0,             // mouse-steer axis, -1..1, decayed every sim step
   _macc: 0,             // pixels of mouse travel since the last sim step
   _keys: Object.create(null),
   _pointers: new Map(),
   /* keyboard/touch steering and mouse steering simply sum, clamped — both are live at once
      when the mouse option is on, so a key press always still works. */
-  axis(){ return clamp((this.right ? 1 : 0) - (this.left ? 1 : 0) + this.mouse, -1, 1); },
+  axis(){ return clamp((this.right ? 1 : 0) - (this.left ? 1 : 0) + this.mouse + Pad.steer, -1, 1); },
   clear(){
     this.left = this.right = this.boost = this.mboost = false;
     this.mouse = 0; this._macc = 0;
     this._keys = Object.create(null); this._pointers.clear();
   }
 };
+
+/* GAMEPAD (standard mapping). In a run: left stick (analog) / D-pad steer, A or RT boost,
+   Menu pauses. On a menu or dialog: D-pad / left stick move the focus over its buttons
+   (← → on the VOLUME slider set it), A presses the focused button, or acts as Enter when
+   nothing is focused (LAUNCH, fly again); B and Menu act as Escape. Polled from frame().
+   A button held across a menu <-> run change is ignored until released, so the A that
+   launches doesn't also boost, and a boost held into a crash doesn't skip the score screen. */
+const Pad = {
+  steer: 0, boost: false, marked: null, prev: [], stale: new Set(), wasUi: null, rep: { b: -1, t: 0 }, usedAt: -1e9, gp: null, had: false,
+  connected(){ const g = navigator.getGamepads ? navigator.getGamepads() : []; for (let i = 0; i < g.length; i++) if (g[i] && g[i].connected) return true; return false; },
+  active(){ return document.documentElement.classList.contains('vd-pad'); },
+  /** The UI surface on screen (topmost dialog first), or null while flying. */
+  root(){
+    const ids = ['gl-exit-confirm', 'vd-endrun-confirm', 'vd-help'];
+    for (let i = 0; i < ids.length; i++){ const d = document.getElementById(ids[i]); if (d && d.style.display !== 'none') return d; }
+    const lb = document.getElementById('vd-lb'); if (lb && lb.classList.contains('pop')) return lb;
+    return document.querySelector('.screen.on');
+  },
+  items(r){ return Array.prototype.filter.call(r.querySelectorAll('button, input[type=range]'), function(b){ return !b.disabled && b.getClientRects().length; }); },
+  move(dir){
+    const r = this.root(); if (!r) return;
+    const it = this.items(r); if (!it.length) return;
+    const a = document.activeElement, i = it.indexOf(a);
+    if (i >= 0 && a.type === 'range' && (dir === 'L' || dir === 'R')){
+      a.value = clamp(+a.value + (dir === 'R' ? 5 : -5), +a.min, +a.max);
+      a.dispatchEvent(new Event('input')); return;
+    }
+    const d = dir === 'U' || dir === 'L' ? -1 : 1;
+    const n = i < 0 ? it[0] : it[(i + d + it.length) % it.length];
+    try { n.focus({ preventScroll: true, focusVisible: true }); } catch (e) { n.focus(); }
+    n.scrollIntoView({ block: 'nearest' });                     // HOW TO PLAY scrolls at 720p; a pad can't scroll it
+    const s = UISound.sfx(); if (s) s.uiHover();
+  },
+  key(code){
+    const key = code === 'Escape' ? 'Escape' : 'Enter';
+    (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keydown', { key: key, code: code, bubbles: true, cancelable: true }));
+    (document.activeElement || document.body).dispatchEvent(new KeyboardEvent('keyup', { key: key, code: code, bubbles: true, cancelable: true }));
+  },
+  press(i){
+    if (i === 9 || i === 1) return this.key('Escape');           // Menu / B
+    if (i === 0){                                                // A
+      const r = this.root(), a = document.activeElement;
+      if (r && a && a.tagName === 'BUTTON' && r.contains(a)){ a.click(); a.scrollIntoView({ block: 'nearest' }); }
+      else this.key('Enter');
+      return;
+    }
+    const dir = { 12: 'U', 13: 'D', 14: 'L', 15: 'R', 20: 'U', 21: 'D', 22: 'L', 23: 'R' }[i];
+    if (dir){ this.move(dir); this.rep = { b: i, t: performance.now() / 1000 + 0.4 }; }
+  },
+  poll(){
+    const now = performance.now() / 1000;
+    let gp = null; const all = navigator.getGamepads ? navigator.getGamepads() : [];
+    for (let i = 0; i < all.length; i++){ const g = all[i]; if (g && g.connected && (!gp || g.timestamp > gp.timestamp)) gp = g; }
+    this.gp = gp;
+    if (!!gp !== this.had){ this.had = !!gp; Ctl.render(true); }
+    const ui = SIM.mode !== 'playing' || !!(window.__glExitOpen && window.__glExitOpen()) || !!(window.__vdEndRunOpen && window.__vdEndRunOpen());
+    const btn = gp ? gp.buttons.map(function(b){ return b.pressed || b.value > 0.5; }) : [];
+    const ax = gp ? (gp.axes[0] || 0) : 0, ay = gp ? (gp.axes[1] || 0) : 0;
+    const mag = Math.hypot(ax, ay);                               // radial deadzone, rescaled so steering ramps from 0
+    const lx = mag < 0.18 ? 0 : ax * Math.min(1, (mag - 0.18) / 0.82) / mag;
+    const rt = gp && gp.buttons[7] ? (gp.buttons[7].value || (gp.buttons[7].pressed ? 1 : 0)) : 0;
+    if (ui && gp){                                               // left stick = D-pad on a menu
+      const on = Math.max(Math.abs(ax), Math.abs(ay)) > (this.prev.some(function(p, i){ return i >= 20 && p; }) ? 0.35 : 0.55);
+      btn[20] = on && Math.abs(ay) >= Math.abs(ax) && ay < 0; btn[21] = on && Math.abs(ay) >= Math.abs(ax) && ay > 0;
+      btn[22] = on && Math.abs(ax) > Math.abs(ay) && ax < 0;  btn[23] = on && Math.abs(ax) > Math.abs(ay) && ax > 0;
+    }
+    if (btn.some(Boolean) || lx){ this.usedAt = now; document.documentElement.classList.add('vd-pad'); }
+    const surf = ui && (this.root() || 'ui');                     // each menu/dialog is its own surface
+    if (surf !== this.wasUi){                                     // ignore what's held (stick too) until released
+      this.stale = new Set(btn.map(function(b, i){ return b ? i : -1; }).filter(function(i){ return i >= 0; }));
+      this.rep.b = -1; this.wasUi = surf;
+    }
+    for (let i = 0; i < btn.length; i++){
+      if (!btn[i]) this.stale.delete(i);
+      if (btn[i] && !this.prev[i] && !this.stale.has(i)){
+        if (ui) this.press(i);
+        else if (i === 9) this.key('Escape');
+      }
+    }
+    if (ui && this.rep.b >= 0 && btn[this.rep.b] && now >= this.rep.t){ this.press(this.rep.b); this.rep.t = now + 0.1; }
+    if (this.rep.b >= 0 && !btn[this.rep.b]) this.rep.b = -1;
+    this.prev = btn;
+    const ok = function(i){ return btn[i] && !Pad.stale.has(i); };
+    this.steer = ui ? 0 : clamp(lx + (ok(15) ? 1 : 0) - (ok(14) ? 1 : 0), -1, 1);
+    this.boost = !ui && (ok(0) || (rt > 0.3 && !this.stale.has(7)));
+    /* light the focused control (its pill, for the slider) — a class, not :focus, so it also
+       shows the focus a dialog gives its CANCEL / CLOSE button on opening */
+    const a = document.activeElement, r = ui && this.root();
+    const m = r && a && a !== document.body && r.contains(a) ? (a.closest('.opt, .launch') || a) : null;
+    if (m !== this.marked){ if (this.marked) this.marked.classList.remove('pad-focus'); if (m) m.classList.add('pad-focus'); this.marked = m; }
+  },
+  rumble(a){
+    const g = this.gp;
+    if (!g || !g.vibrationActuator || performance.now() / 1000 - this.usedAt > 15) return;
+    try { const p = g.vibrationActuator.playEffect('dual-rumble', { duration: Math.round(80 + 240 * a), strongMagnitude: 0.8 * a, weakMagnitude: Math.min(1, a) }); if (p && p.catch) p.catch(function(){}); } catch (e) {}
+  }
+};
+/* HOW TO PLAY controls: a KEYBOARD & MOUSE | CONTROLLER toggle at the bottom, only while a
+   pad is connected; the panel opens on the controller list. */
+const Ctl = {
+  set(mode){
+    const pad = document.getElementById('vd-keys-pad'), tog = document.getElementById('vd-ctl-toggle');
+    if (!pad) return;
+    pad.style.display = mode === 'pad' ? '' : 'none';
+    pad.previousElementSibling.style.display = mode === 'pad' ? 'none' : '';
+    tog.style.display = Pad.connected() ? '' : 'none';
+    for (let i = 0; i < tog.children.length; i++) tog.children[i].classList.toggle('sel', tog.children[i].dataset.ctl === mode);
+  },
+  render(onlyIfOpen){
+    const h = document.getElementById('vd-help');
+    if (onlyIfOpen && (!h || h.style.display === 'none')) return;
+    this.set(Pad.connected() ? 'pad' : 'kb');
+  }
+};
+addEventListener('mousemove', function(e){ if (e.movementX || e.movementY) document.documentElement.classList.remove('vd-pad'); });
+addEventListener('keydown', function(e){ if (e.isTrusted) document.documentElement.classList.remove('vd-pad'); }, true);
+addEventListener('gamepadconnected', function(){ Ctl.render(true); });
+addEventListener('gamepaddisconnected', function(){ Ctl.render(true); });
 
 function keyIsLeft(k){ return k === 'ArrowLeft' || k === 'a' || k === 'A'; }
 function keyIsRight(k){ return k === 'ArrowRight' || k === 'd' || k === 'D'; }
@@ -5230,6 +5480,7 @@ function stepSim(dt){
         SIM.shipGlow = 1;                        // hull overcharges for a beat after a graze
         FX.nearMissBurst(SIM.theta, Math.max(o.z, 0.5));
         if (window.VectordromeAudio) window.VectordromeAudio.sfx.nearMiss();
+        Pad.rumble(0.25);
       }
     }
 
@@ -5290,6 +5541,7 @@ function die(killer){
   SIM.deathSlow = 0;
   SIM.deathSpin = SIM.omega < 0 ? -1 : 1;
   SIM.shake = 1.3;
+  Pad.rumble(1);
   Input.clear();
   FX.shatter(killer);                                      // [M3] ship AND the killer come apart
   if (window.VectordromeAudio){
@@ -7257,7 +7509,7 @@ const Options = {
           const w = document.createElement('label');
           w.className = 'opt vol';
           w.innerHTML = d.label + ' <input type="range" min="0" max="100" step="5" aria-label="Volume">' +
-            ' <b></b> <span style="opacity:.5">(' + d.key + ')</span>';
+            ' <b></b> <span class="kb-only" style="opacity:.5">(' + d.key + ')</span>';
           const r = w.querySelector('input');
           r.addEventListener('input', function(){ Options.setVol(+r.value); });
           hosts[h].appendChild(w);
@@ -7267,7 +7519,7 @@ const Options = {
         b.className = 'opt';
         b.type = 'button';
         b.dataset.opt = d.id;
-        b.innerHTML = d.label + ' <b></b> <span style="opacity:.5">(' + d.key + ')</span>';
+        b.innerHTML = d.label + ' <b></b> <span class="kb-only" style="opacity:.5">(' + d.key + ')</span>';
         b.addEventListener('click', (function(id){
           return function(ev){ ev.preventDefault(); ev.stopPropagation(); Options.toggle(id); };
         })(d.id));
@@ -7538,7 +7790,7 @@ const Shell = {
     showOnly(el.over);
   },
   armRestart(){
-    el.ovHint.textContent = 'PRESS ANY KEY OR TAP TO FLY AGAIN';
+    el.ovHint.innerHTML = 'PRESS <span class="kb-only">ANY KEY OR TAP</span><span class="pad-only">A</span> TO FLY AGAIN';
     el.ovHint.className = 'hint blink';
   },
 
@@ -7588,6 +7840,7 @@ document.addEventListener('visibilitychange', function(){
 let lastT = -1, acc = 0, frameDt = 1 / 60;
 function frame(t){
   requestAnimationFrame(frame);
+  Pad.poll();
   const now = t / 1000;
   if (lastT < 0) lastT = now;
   let dt = now - lastT;
@@ -7646,6 +7899,9 @@ try {
 Options.load();
 Options.build();
 UISound.bind();
+document.querySelectorAll('#vd-ctl-toggle .opt').forEach(function(b){
+  b.addEventListener('click', function(e){ e.preventDefault(); Ctl.set(b.dataset.ctl); });
+});
 Palette.setZone(1, true);
 resize();
 Clock.reset();
@@ -7838,6 +8094,7 @@ window.VECTORDROME = { CFG:CFG, Clock:Clock, REG:REG, PATTERNS:PATTERNS, SIM:SIM
     hBtn.addEventListener('click', function(ev){
       ev.preventDefault(); ev.stopPropagation();
       hDlg.style.display = 'flex';
+      try { Ctl.render(); } catch (err) {}
       try { window.VECTORDROME.Input.clear(); } catch (err) {}
       try { hEnd.focus({ preventScroll:true }); } catch (err) {}
     });

@@ -379,6 +379,7 @@
     dubYtProbe:  () => Promise.resolve({ ok: false, error: 'web' }),
     dubYtImport: () => Promise.resolve({ ok: false, error: 'web' }),
     dubYtSearch: () => Promise.resolve({ ok: false, error: 'web' }),
+    dubYtCancel: () => Promise.resolve({ ok: false }),
 
     // Dev Shelf — dev-machine only. devShelfAvailable() answering false is the
     // single gate renderer.js checks before rendering the whole view.
@@ -396,6 +397,7 @@
     // Partner portal — app-only (lives inside the Dev Shelf, which never shows
     // on the web). null / { ok:false } is what main answers outside partner mode.
     partnerScan:        () => Promise.resolve(null),
+    partnerRequests:    () => Promise.resolve({ ok: false }),
     partnerBuild:       () => Promise.resolve({ ok: false, error: 'web' }),
     partnerOpen:        () => Promise.resolve(false),
     partnerLogRead:     () => Promise.resolve(null),

@@ -13,6 +13,7 @@ called `black_knight.html`, because the repo's `.gitignore` and the installer's 
 cd partners/jertal/black_knight_16/source
 npm install          # first time only
 npm run build        # writes source/game.html
+npm run dev          # writes work/black-knight-dev.html, the same game plus the test menu (Ctrl+Shift+D)
 npm test             # rule checks
 npm run sim          # balance: win rates by class, pact and quest
 npm run cards        # balance: how much each card helps
@@ -33,6 +34,10 @@ Shelf and use **Request update**, like any other game.
 | `source/src/style.css`, `*.jsx` | the look and the screens |
 | `source/src/app.jsx` | saving, settings, stats and achievements, exit confirm, player chip |
 | `source/assets/` | art (AVIF) and fonts |
+
+The test menu (jump to any fight or room, 500 HP and gold) is only in the `npm run dev` page: open
+`work/black-knight-dev.html` in a browser. It keeps its own save. Players' games never carry test tools, so `patch.mjs` stops
+if `source/game.html` has the menu in it.
 
 Every text is an `[English, Portuguese]` pair. The Pickle layer is part of the source, so `patch.mjs` only copies the build
 and checks that the layer is still in it.

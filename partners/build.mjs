@@ -1,7 +1,7 @@
 // Builds a partner's published games into the root of the repo.
 //   node partners/build.mjs <partner> [gameId ...] [--check]
 // For each partners/<partner>/<gameId>/ folder that has an entry.json:
-//   patch.mjs → root <fileName> (skipped for "external": true), covers/* → root covers/,
+//   patch.mjs (+ splash.html, its loading screen) → root <fileName> (skipped for "external": true), covers/* → root covers/,
 //   entry.json → its object in root games.json (replaced in place, or appended for a new id).
 // --check builds into a temp dir and exits 1 listing every output that differs from the working tree; writes nothing.
 // No dependencies: runs under plain Node and under ELECTRON_RUN_AS_NODE=1 electron.exe. Does not run npm test.
@@ -77,7 +77,13 @@ try {
       const out = path.join(tmp, e.fileName);
       try { execFileSync(process.execPath, [path.join(dir, 'patch.mjs'), out], { stdio: ['ignore', 'ignore', 'inherit'] }); }
       catch { die(`${id}/patch.mjs failed (its error is above)`); }
-      outputs.push([e.fileName, fs.readFileSync(out)]);
+      // splash.html (the game's loading screen) goes right after <body>, whatever patch.mjs did
+      const splash = path.join(dir, 'splash.html');
+      if (fs.existsSync(splash)) {
+        const html = fs.readFileSync(out, 'utf8'), block = fs.readFileSync(splash, 'utf8').replace(/\r\n/g, '\n').trim();
+        if (!/<\/head>\s*<body[^>]*>/.test(html)) die(`${id}: no </head><body> to put splash.html after`);
+        outputs.push([e.fileName, html.replace(/<\/head>\s*<body[^>]*>/, m => `${m}\n${block}`)]);
+      } else outputs.push([e.fileName, fs.readFileSync(out)]);
     }
     const cdir = path.join(dir, 'covers');
     for (const f of fs.existsSync(cdir) ? fs.readdirSync(cdir).sort() : []) {

@@ -218,6 +218,22 @@ rep(`if(!NET.lobby.find(p=>p.id===d.id))NET.lobby.push(`, `if(!NET.lobby.find(p=
 // per-hit ticks and the local "ability charged" cue are per machine; don't replay the host's on joiners
 rep(`const SFX_SKIP=new Set(['pickup',`, `const SFX_SKIP=new Set(['ehit','charged','hover','ui','back','confirm','pause','resume','pickup',`);
 
+// ---- audio stutter (2026-12-23; carry these into your source): the music was written 0.15 s ahead, so any hitch cut a hole in it.
+// Now 1.2 s ahead. Notes go through one gain per song (MUS.out); when the mode or region changes (boss, game over, title) what is
+// already written is faded out and rewritten from the next step (MUS.log = the steps written), so the change is as quick as before
+rep(`const MUS={step:0,next:0,bpm:116,lead:null,timer:null};`, `const MUS={step:0,next:0,bpm:116,lead:null,timer:null,out:null,log:[],key:''};`);
+rep(`g.connect(musGain);o.start(t);o.stop(t+dur+.05)}`, `g.connect(MUS.out);o.start(t);o.stop(t+dur+.05)}`);
+rep(`g.connect(musGain);s.start(t);`, `g.connect(MUS.out);s.start(t);`);
+rep(`g.connect(musGain);o.start(t);o.stop(t+.2)}`, `g.connect(MUS.out);o.start(t);o.stop(t+.2)}`);
+rep(`function scheduleMusic(){if(!AC||!musGain)return;if(MUS.next<AC.currentTime-.5)MUS.next=AC.currentTime+.05;
+  while(MUS.next<AC.currentTime+.15){playStep(MUS.next,MUS.step);MUS.next+=`, `function scheduleMusic(){if(!AC||!musGain)return;const now=AC.currentTime,key=musicMode()+(G?G.region:0);
+  if(!MUS.out||key!==MUS.key){const i=MUS.log.findIndex(e=>e[0]>=now+.05),old=MUS.out;MUS.key=key;
+    if(!old||i>=0){MUS.out=AC.createGain();MUS.out.connect(musGain)}
+    if(old&&i>=0){[MUS.next,MUS.step]=MUS.log[i];MUS.log.length=i;old.gain.setValueAtTime(1,MUS.next-.04);old.gain.linearRampToValueAtTime(0,MUS.next);setTimeout(()=>old.disconnect(),500)}}
+  MUS.log=MUS.log.filter(e=>e[0]>=now);
+  while(MUS.next<now+1.2){if(MUS.next>=now){MUS.log.push([MUS.next,MUS.step]);playStep(MUS.next,MUS.step)} // after a longer stall: skip the missed steps
+    MUS.next+=`);
+
 // stats & achievements: mirrored from the hangar save every time the game writes it, so they back-fill from an
 // existing save. Co-op wins come from the end-of-run hooks (host: endRun, joiner: clientOver); a co-op win is shared.
 const GLUE = `<script>

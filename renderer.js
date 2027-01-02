@@ -13,15 +13,28 @@ const IS_WEB = !!window.__pickleWeb;
 // covers/ folder on the website.
 const coverSrc = (name) => (IS_WEB ? 'covers/' : 'covers://') + name;
 
-// Card covers are baked from SVG to a WebP bitmap once. Chromium throws away an
-// SVG image's raster whenever the grid is hidden, so every Dev Shelf → Arcade
-// switch re-drew all the covers (~1.3 s for 37 cards); a bitmap only needs a
-// decode (~0.4 s). Keyed by the SVG URL (which carries ?v=), so an edited
-// cover bakes fresh. The <img> keeps its SVG URL in data-svg; a card that grows
-// past the baked width (card-size slider, DPI change) re-bakes from it.
+// Covers are heavy SVGs, so nothing in the launcher should draw one directly: ask for a
+// bitmap at the size it is shown. In the app main.js serves a ready-made WebP for `w=`
+// (cover-thumbs.js); the website has no main process and gets the SVG itself.
+const coverArt = (name, version, cssPx) => {
+  const v = version ? '?v=' + version : '';
+  if (IS_WEB) return coverSrc(name) + v;
+  return `${coverSrc(name)}${v || '?v=0'}&w=${Math.ceil(cssPx * devicePixelRatio / 128) * 128}`;
+};
+
+// Card art. The app asks for one width per card-size setting (the grid stretches cards up
+// to 1.25x, hover adds 1.1x), so resizing the window never needs new bitmaps.
+// The website bakes each SVG to a WebP in the page once, keyed by the SVG URL (which
+// carries ?v=): Chromium drops an SVG's raster whenever the grid is hidden, a bitmap only
+// needs a decode. There the <img> keeps its SVG URL in data-svg, and a card that grows
+// past the baked width re-bakes from it.
 const coverBitmaps = new Map();   // svg url -> { w, url }
-const cardCoverSrc = (svgUrl) => coverBitmaps.get(svgUrl)?.url || svgUrl;
-document.addEventListener('load', (e) => {
+const cardPx = () => 1.375 * (parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--card-w')) || 180);
+const cardCoverSrc = (name, version) => {
+  const url = coverArt(name, version, cardPx());
+  return coverBitmaps.get(url)?.url || url;
+};
+if (IS_WEB) document.addEventListener('load', (e) => {
   const img = e.target;
   if (!(img instanceof HTMLImageElement) || !img.dataset.svg || !img.naturalWidth) return;
   const svgUrl = img.dataset.svg;
@@ -130,6 +143,8 @@ const SFX = (() => {
     click()   { tone(650, 'sine', 0.04, 0.004, 0.04); },
     // Soft upward two-note sweep for opening panels/modals
     open()    { tone(440, 'sine', 0.055, 0.008, 0.07); tone(600, 'sine', 0.04, 0.006, 0.07, 0.07); },
+    // open() run backwards and a little quieter: a game card closing
+    close()   { tone(600, 'sine', 0.045, 0.006, 0.06); tone(440, 'sine', 0.045, 0.006, 0.09, 0.06); },
     // Three-note ascending fanfare for launching a game
     launch()  { tone(330, 'sine', 0.06, 0.006, 0.07); tone(440, 'sine', 0.06, 0.006, 0.07, 0.07); tone(550, 'sine', 0.07, 0.006, 0.1, 0.14); },
     // Bright ascending chime for saves/confirms
@@ -187,8 +202,9 @@ async function init() {
     alien_alps: 'default', 'floe-fighters': 'default', backrooms_maze: 'default',
     derpy_bird_v43: 'default', void_assault_v2: 'default', game_2048: 'default',
     hedgerows: 'bonus_patchwork', busy_byways: 'bonus_papertown', sandfall: 'bonus_well',
-    windward_isles: 'bonus_harbour', baseline: 'bonus_centercourt', 'coldmere_v1.0': 'bonus_moonlit',
-    poke_clash_v7: 'bonus_battleready', mountain_goat_climber_v2: 'bonus_starlit',
+    windward_isles: 'bonus_harbour', baseline: 'default', 'coldmere_v1.0': 'bonus_moonlit',
+    poke_clash_v7: 'default', mountain_goat_climber_v2: 'bonus_starlit',
+    vehicle_crimes: 'default',
   };
   allGames.forEach(g => {
     if (g.activeCoverType === 'arcade') { g.activeCoverType = 'minimalist'; _coverTypeMigrated = true; }
@@ -294,6 +310,11 @@ async function init() {
     }, { passive: true, capture: true });
   }
   window.addEventListener('resize', queueBadgeSheenSync);
+  // Not 'resize': behind the Dev Shelf the row is hidden and measures 0 wide, so it must
+  // also be re-measured when it comes back.
+  new ResizeObserver(([e]) => {
+    if (e.contentRect.width && _favFit && favoritesFit() !== _favFit) renderFavorites();
+  }).observe(document.getElementById('favorites-row'));
 
   // Profile: show welcome modal if no name/emblem set yet, else update chip
   const hasProfile = localStorage.getItem('gl_player_name') && localStorage.getItem('gl_player_emblem');
@@ -356,9 +377,11 @@ async function init() {
   generateMissingCovers(coverMeta);
 
   // Dev Shelf button (dev machine only; no-ops everywhere else)
-  initDevShelf();
+  const shelf = initDevShelf();
 
-  dismissLaunchLoading();
+  await dismissLaunchLoading();
+  // The launcher is up: scan the Dev Shelf now, unseen, so its first open is instant.
+  if (await shelf && dsProjects === null) dsScan();
 }
 
 // Fade the startup loading screen once the covers on the first screen have
@@ -375,7 +398,8 @@ async function dismissLaunchLoading() {
   ]);
   await new Promise(r => setTimeout(r, 400));
   ll.classList.add('ll-done');
-  setTimeout(() => ll.remove(), 500);
+  await new Promise(r => setTimeout(r, 500));
+  ll.remove();
 }
 
 // ── Achievement toast ─────────────────────────────────────────
@@ -411,6 +435,7 @@ function updateAddCoverPreview() {
   const fakeGame = { id: '__new__', title, party: 'imported' };
   const cfg = newGameCoverCfg || { bg: '#329632', lineColor: '#000000', titleColor: '#FFD700', pattern: 'lines', icon: '🎮' };
   el.innerHTML = generateCoverSVG(fakeGame, cfg);
+  setCoverGlow(el, cfg);
 }
 
 function closeAddModal() {
@@ -1077,10 +1102,10 @@ function gameCardHTML(g) {
     ? `<div class="card-badge card-badge-${badgeKind}"><span class="badge-glyph">${badgeKind === 'new' ? '✦' : '⟳'}</span>${badgeKind === 'new' ? 'NEW' : 'UPDATED'}</div>`
     : '';
   const cv = coverVersions[g.id] || g.coverVersion;
-  const svgUrl = coverSrc(g.id + '.svg') + (cv ? '?v=' + cv : '');
+  const svgUrl = coverSrc(g.id + '.svg') + (cv ? '?v=' + cv : '');   // the web bake reads data-svg
   return `<div class="game-card${gold}" data-id="${g.id}">
     <div class="card-cover">
-      <img src="${cardCoverSrc(svgUrl)}" data-svg="${svgUrl}" alt="${g.title}" loading="lazy" onerror="if(this.src.indexOf('.svg')>-1){this.src='${coverSrc(g.id + '.png')}'}else{this.style.display='none'}">
+      <img src="${cardCoverSrc(g.id + '.svg', cv)}" data-svg="${svgUrl}" alt="${g.title}" loading="lazy" onerror="if(this.src.indexOf('.svg')>-1){this.src='${coverSrc(g.id + '.png')}'}else{this.style.display='none'}">
       ${goldBanner}${wipBar}
       <div class="card-overlay">
         <div class="card-overlay-left">
@@ -1168,6 +1193,7 @@ function renderGrid() {
   grid.innerHTML = mainGames.length
     ? mainGames.map(g => gameCardHTML(g)).join('') + importTile
     : importTile || '<div class="empty-state"><div class="big-icon">🔍</div><div>No games match your filters</div></div>';
+  paintNav();
   updateMarkAllSeenBtn();
   syncBadgeSheen();
 }
@@ -1188,6 +1214,7 @@ function renderRecentlyPlayed() {
   if (!games.length) { section.style.display = 'none'; return; }
   section.style.display = 'block';
   document.getElementById('recent-row').innerHTML = games.map(g => gameCardHTML(g)).join('');
+  paintNav();
   syncBadgeSheen();
 }
 
@@ -1197,8 +1224,45 @@ function renderFavorites() {
   const games = favs.map(id => allGames.find(g => g.id === id)).filter(Boolean);
   if (!games.length) { section.style.display = 'none'; return; }
   section.style.display = 'block';
-  document.getElementById('favorites-row').innerHTML = games.map(g => gameCardHTML(g)).join('');
+  const row = document.getElementById('favorites-row');
+  // One row: as many cards as fit, the last slot being the "See all" tile when some don't.
+  _favFit = favoritesFit();
+  const over = games.length > _favFit;
+  const shown = over && !_favOpen ? games.slice(0, _favFit - 1) : games;
+  row.innerHTML = shown.map(g => gameCardHTML(g)).join('') + (over ? favMoreHTML(games.slice(shown.length)) : '');
+  paintNav();
   syncBadgeSheen();
+}
+let _favOpen = false, _favFit = 0;
+function favoritesFit() {
+  const row = document.getElementById('favorites-row'), css = getComputedStyle(row);
+  const w = row.clientWidth - parseFloat(css.paddingRight), gap = parseFloat(css.columnGap);
+  const card = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--card-w')) || 180;
+  return Math.max(2, Math.floor((w + gap) / (card + gap)));
+}
+// A .game-card so the arrow keys and controller can reach it. No hidden games = it's expanded.
+function favMoreHTML(hidden) {
+  const art = hidden.slice(0, hidden.length < 4 ? 1 : 4).map(g => {
+    const cv = coverVersions[g.id] || g.coverVersion;
+    return `<img data-cover="${g.id}" data-svg="${coverSrc(g.id + '.svg')}${cv ? '?v=' + cv : ''}" src="${cardCoverSrc(g.id + '.svg', cv)}" alt="" onerror="this.style.visibility='hidden'">`;
+  }).join('');
+  return `<div class="game-card fav-more" data-id="__fav_more" role="button">
+    <div class="fav-more-art">${art}</div>
+    <div class="fav-more-label">${hidden.length ? `<b>+${hidden.length}</b>See all` : '<b>▴</b>Show less'}</div>
+  </div>`;
+}
+function toggleFavoritesOpen() {
+  _favOpen = !_favOpen;
+  SFX.click();
+  // Expanding turns the tile into the first hidden game, so the selection goes there.
+  const slot = _favFit - 1;
+  renderFavorites();
+  const row = document.getElementById('favorites-row');
+  if (_favOpen && _navAt?.id === '__fav_more') {
+    _navAt = { box: row.id, id: row.children[slot].dataset.id };
+    paintNav();
+  }
+  if (!_favOpen) document.getElementById('favorites-section').scrollIntoView({ block: 'nearest' });
 }
 
 // ── Event listeners ───────────────────────────────────────────
@@ -1442,7 +1506,7 @@ async function maybeShowWhatsNewOnUpdate() {
 function setupListeners() {
   // Generic click sound — fires in capture phase for all buttons and filter chips
   document.addEventListener('click', e => {
-    if (e.target.closest('button, .filter-chip')) SFX.click();
+    if (e.target.closest('button:not(#info-close), .filter-chip')) SFX.click();   // the card's ✕ plays SFX.close
   }, true);
 
   document.getElementById('search-input').addEventListener('input', renderGrid);
@@ -1468,13 +1532,14 @@ function setupListeners() {
   const placeSortTip = () => {
     if (!sortTip || !sortDirBtn) return;
     const r = sortDirBtn.getBoundingClientRect();
-    const h = sortTip.offsetHeight, w = sortTip.offsetWidth;
+    const { height: h, width: w } = sortTip.getBoundingClientRect();
+    const z = sortTip.currentCSSZoom || 1;   // --fz; rects are screen px, style px get zoomed
     const flip = window.innerHeight - r.bottom < h + 14;  // no room below → sit above
     sortTip.classList.toggle('flip', flip);
-    sortTip.style.top = (flip ? r.top - h - 9 : r.bottom + 9) + 'px';
+    sortTip.style.top = (flip ? r.top - h - 9 : r.bottom + 9) / z + 'px';
     // Centre on the button, but keep the whole box on screen.
     const left = r.left + r.width / 2 - w / 2;
-    sortTip.style.left = Math.max(8, Math.min(left, window.innerWidth - w - 8)) + 'px';
+    sortTip.style.left = Math.max(8, Math.min(left, window.innerWidth - w - 8)) / z + 'px';
   };
   const paintSortDir = () => {
     if (!sortDirBtn) return;
@@ -1526,11 +1591,12 @@ function setupListeners() {
 
     const placeDD = () => {
       const r = sortTrig.getBoundingClientRect();
-      sortMenu.style.width = r.width + 'px';
-      sortMenu.style.left = r.left + 'px';
-      const h = sortMenu.offsetHeight;
+      const z = sortMenu.currentCSSZoom || 1;
+      sortMenu.style.width = r.width / z + 'px';
+      sortMenu.style.left = r.left / z + 'px';
+      const h = sortMenu.getBoundingClientRect().height;
       const below = window.innerHeight - r.bottom;
-      sortMenu.style.top = (below < h + 12 && r.top > h + 12 ? r.top - h - 6 : r.bottom + 6) + 'px';
+      sortMenu.style.top = (below < h + 12 && r.top > h + 12 ? r.top - h - 6 : r.bottom + 6) / z + 'px';
     };
     const closeDD = () => {
       sortDD.classList.remove('open');
@@ -1659,6 +1725,7 @@ function setupListeners() {
   let _ctxCoverEntries = [];
   let _ctxCoverSide = 'right';  // which way the flyout opened; the preview follows it
   let _ctxCoverSeq = 0;
+  let _ctxCoverV = 0;           // fresh per menu: a custom cover can be re-made under the same name
 
   // Read fresh every time (one small IPC readdir) — a per-game cache went stale the
   // moment the cover modal added or deleted a variant.
@@ -1692,6 +1759,7 @@ function setupListeners() {
     if (seq !== _ctxCoverSeq || _ctxGameId !== gameId) return;   // menu moved on
     if (!_ctxMenu.classList.contains('open')) return;
     _ctxCoverEntries = entries;
+    _ctxCoverV = Date.now();
     if (entries.length < 2) return;
     const game = allGames.find(g => g.id === gameId);
     const active = game ? shownCover(game) : 'default';
@@ -1742,7 +1810,7 @@ function setupListeners() {
     const img = document.getElementById('ctx-cover-preview-img');
     const fallback = coverSrc(_ctxGameId + '.svg');
     img.onerror = () => { img.onerror = null; img.src = fallback; };
-    img.src = coverSrc(_ctxGameId + '.' + variant + '.svg');
+    img.src = coverArt(_ctxGameId + '.' + variant + '.svg', _ctxCoverV, 150);
     document.getElementById('ctx-cover-preview-name').textContent = entry
       ? (entry.locked ? `Unlock: ${entry.ach.icon || '🏆'} ${entry.ach.label}`
         : entry.bonus ? `${entry.name} — ${entry.ach.icon || '🏆'} ${entry.ach.label}` : entry.name) : '';
@@ -1793,26 +1861,15 @@ function setupListeners() {
     applyCtxCover(gameId, row.dataset.variant);
   });
 
-  // Equip the picked cover. Same path the cover modal's "Choose Cover" uses, so the
-  // cache-busting version and games.json stay consistent between the two.
   async function applyCtxCover(gameId, variantId) {
     const game = allGames.find(g => g.id === gameId);
     if (!game || shownCover(game) === variantId) return;
-    try {
-      const r = await api.selectNativeCover(gameId, variantId);
-      game.activeCoverType = variantId;
-      exemptFromWall(gameId);
-      if (typeof r === 'number') coverVersions[gameId] = r;
-      await api.saveGames(allGames);
-      renderGrid();
-      renderRecentlyPlayed();
-      renderFavorites();
-      SFX.success();
-    } catch { /* cover unchanged; the grid still shows the old art */ }
+    try { await equipCover(game, variantId); SFX.success(); }
+    catch { /* cover unchanged; the grid still shows the old art */ }
   }
 
   document.getElementById('main').addEventListener('contextmenu', e => {
-    const card = e.target.closest('.game-card');
+    const card = e.target.closest('.game-card:not(.fav-more)');
     if (!card) return;
     e.preventDefault();
     SFX.click();
@@ -1891,7 +1948,7 @@ function setupListeners() {
   document.addEventListener('contextmenu', e => {
     // A right-click inside the menu itself (or its cover flyout) shouldn't dismiss it.
     if (e.target.closest('#card-context-menu') || e.target.closest('#ctx-cover-menu')) return;
-    if (!e.target.closest('.game-card')) closeCtxMenu();
+    if (!e.target.closest('.game-card:not(.fav-more)')) closeCtxMenu();
   });
 
   document.getElementById('main').addEventListener('click', e => {
@@ -1904,12 +1961,13 @@ function setupListeners() {
       return;
     }
     if (e.target.closest('.import-card')) { openAddModal(); return; }
+    if (e.target.closest('.fav-more')) { toggleFavoritesOpen(); return; }
     const card = e.target.closest('.game-card');
     if (card) openInfoModal(card.dataset.id);
   });
 
-  document.getElementById('info-backdrop').addEventListener('click', closeInfoModal);
-  document.getElementById('info-close').addEventListener('click', closeInfoModal);
+  document.getElementById('info-backdrop').addEventListener('click', dismissInfoModal);
+  document.getElementById('info-close').addEventListener('click', dismissInfoModal);
   document.getElementById('modal-play-btn').addEventListener('click', () => {
     if (editModeActive) return; // locked while editing the game
     launchGame(currentGameId);
@@ -2031,7 +2089,7 @@ function setupListeners() {
   document.getElementById('modal-delete-btn').addEventListener('click', async () => {
     const game = allGames.find(g => g.id === currentGameId);
     if (!game || game.party !== 'imported') return;
-    if (!confirm(`Remove "${game.title}" from your library?`)) return;
+    if (!await askConfirm(`Remove "${game.title}" from your library?`, 'Remove')) return;
     const gid = game.id;
     // Clear every trace of this game — stats, achievements, playtime, durable
     // save, and its entries in the global ledger / recently-played / favorites.
@@ -2234,24 +2292,52 @@ function setupListeners() {
   document.getElementById('cover-backdrop').addEventListener('click', closeCoverModal);
   document.getElementById('cover-close').addEventListener('click', closeCoverModal);
   document.getElementById('cover-save').addEventListener('click', saveCoverAndClose);
-  document.getElementById('cover-restore').addEventListener('click', restoreDefaultCover);
-  // Cover list view (Choose Cover / Cancel / Add new / Back to list)
+  // Cover picker
+  document.getElementById('cvs-close').addEventListener('click', closeCoverModal);
   document.getElementById('cover-choose').addEventListener('click', confirmCoverChoice);
-  document.getElementById('cover-list-cancel').addEventListener('click', closeCoverModal);
+  document.getElementById('cvs-delete').addEventListener('click', () => deleteCoverListItem(coverListSelected));
   document.getElementById('cv-add-new').addEventListener('click', addNewCoverFromList);
   document.getElementById('cover-design-back').addEventListener('click', backToList);
-  document.getElementById('cv-cover-list').addEventListener('click', e => {
-    const delBtn = e.target.closest('.cv-list-del');
-    if (delBtn) {
-      e.stopPropagation();
-      if (delBtn.classList.contains('disabled')) return; // equipped cover can't be deleted
-      deleteCoverListItem(delBtn.dataset.del);
-      return;
-    }
-    const row = e.target.closest('.cv-list-row');
-    if (!row) return;
+  const _stage = document.getElementById('cv-cover-list');
+  _stage.addEventListener('click', e => {
+    const tile = e.target.closest('.cvs-tile');
+    if (!tile) return;
     const game = allGames.find(g => g.id === coverGameId);
-    if (game) selectCoverListItem(row.dataset.variant, game);
+    if (!game || tile.dataset.variant === coverListSelected) return;
+    SFX.click();
+    selectCoverListItem(tile.dataset.variant, game);
+  });
+  _stage.addEventListener('dblclick', e => {
+    if (e.target.closest('.cvs-tile.selected') && !document.getElementById('cover-choose').disabled) confirmCoverChoice();
+  });
+  // The picked cover tilts towards the mouse, with a light sliding across it.
+  _stage.addEventListener('pointermove', e => {
+    const tile = e.target.closest('.cvs-tile.selected:not(.locked)');
+    _stage.classList.toggle('tilting', !!tile);
+    const t = tile || _stage.querySelector('.cvs-tile.selected');
+    if (!t) return;
+    const r = t.getBoundingClientRect();
+    const x = tile ? (e.clientX - r.left) / r.width - 0.5 : 0, y = tile ? (e.clientY - r.top) / r.height - 0.5 : 0;
+    t.style.setProperty('--ry', (x * 14).toFixed(1) + 'deg');
+    t.style.setProperty('--rx', (y * -10).toFixed(1) + 'deg');
+    t.style.setProperty('--gx', ((x + 0.5) * 100).toFixed(0) + '%');
+    t.style.setProperty('--gy', ((y + 0.5) * 100).toFixed(0) + '%');
+  });
+  _stage.addEventListener('pointerleave', () => {
+    _stage.classList.remove('tilting');
+    _stage.querySelectorAll('.cvs-tile').forEach(t => { t.style.removeProperty('--rx'); t.style.removeProperty('--ry'); });
+  });
+  window.addEventListener('resize', () => { if (coverGameId) layoutCovers(); });
+  document.addEventListener('keydown', e => {
+    if (e.defaultPrevented || !document.querySelector('#cover-modal.open.list-mode')) return;
+    if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') { e.preventDefault(); stepCover(e.key === 'ArrowLeft' ? -1 : 1); }
+    else if (e.key === 'Enter' && !e.target.closest('button:not([data-variant])')) {
+      e.preventDefault();
+      if (e.repeat) return;
+      const focused = e.target.closest('.cvs-tile');
+      if (focused && focused.dataset.variant !== coverListSelected) focused.click();
+      else if (!document.getElementById('cover-choose').disabled) confirmCoverChoice();
+    }
   });
   document.querySelectorAll('[data-tab]').forEach(btn => {
     btn.addEventListener('click', () => switchCoverTab(btn.dataset.tab));
@@ -2324,7 +2410,6 @@ function setupListeners() {
     renderCoverPreview();
   });
   document.getElementById('cv-icon-btn').addEventListener('click', toggleEmojiPanel);
-  document.getElementById('cv-icon-display').addEventListener('click', toggleEmojiPanel);
   document.getElementById('emoji-panel').addEventListener('click', e => {
     const btn = e.target.closest('.emoji-btn');
     if (!btn) return;
@@ -2386,6 +2471,167 @@ function setupListeners() {
       document.getElementById('profile-dropdown').classList.remove('open');
     }
   });
+
+  initNav();   // last, so the picker and Escape handlers above see each key first
+}
+
+// ── Arrow-key and controller browsing ─────────────────────────
+// Arrows move a selection over the cards, Enter opens one, then move over the open card's
+// buttons. A controller is turned into the same key presses (D-pad / stick, A = Enter,
+// B = Escape), so everything that already answers to keys answers to a pad too.
+// body.nav-mode is on from the first such press until the mouse moves.
+let _navAt = null;   // the picked card: { box: container id, id: game id }
+const navCard = () => _navAt && document.querySelector(`#${_navAt.box} .game-card[data-id="${CSS.escape(_navAt.id)}"]`);
+// Re-mark the picked card. Called after every card render, which replaces the elements.
+function paintNav() {
+  document.querySelectorAll('.game-card.nav-on').forEach(c => c.classList.remove('nav-on'));
+  if (document.body.classList.contains('nav-mode')) navCard()?.classList.add('nav-on');
+}
+function initNav() {
+  const main = document.getElementById('main'), info = document.getElementById('info-modal');
+  const shown = el => { const r = el.getBoundingClientRect(); return r.width > 0 && r.height > 0; };
+  const mid = el => { const r = el.getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, h: r.height }; };
+  const setMode = on => {
+    if (on === document.body.classList.contains('nav-mode')) return;
+    document.body.classList.toggle('nav-mode', on);
+    paintNav();
+  };
+  // Scrolling under a parked mouse fires mousemove too, with no movement in it.
+  document.addEventListener('mousemove', e => { if (e.movementX || e.movementY) setMode(false); });
+  document.addEventListener('mousedown', () => setMode(false));
+
+  // Which layer the keys belong to. Anything not listed here keeps its own keys.
+  const layer = () => {
+    if (document.querySelector('dialog[open], #cover-modal.open, #add-modal.open, #profile-modal.open, #share-modal.open, #whatsnew-modal.open, #feedback-modal.open, .ds-modal.open, #sort-dd.open, #customize-panel.open, #profile-dropdown.open, #card-context-menu.open, [data-bonus-cover-popup]')) return null;
+    const wm = document.getElementById('welcome-modal');
+    if (wm && wm.style.display && wm.style.display !== 'none') return null;
+    if (info.classList.contains('open')) return editModeActive ? null : 'info';
+    return document.body.classList.contains('devshelf-open') ? null : 'grid';
+  };
+
+  function pick(card) {
+    _navAt = { box: card.parentElement.id, id: card.dataset.id };
+    paintNav();
+    card.scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+  }
+  function moveInGrid(dir) {
+    if (document.activeElement) document.activeElement.blur();   // out of the search box, off any clicked button
+    const cards = [...main.querySelectorAll('.game-card')].filter(shown);
+    if (!cards.length) return;
+    const onScreen = c => { const m = mid(c), r = main.getBoundingClientRect(); return m.y > r.top && m.y < r.bottom; };
+    const cur = navCard();
+    // First press: show where you are (the card under the mouse, the last pick, or the top one).
+    if (!document.body.classList.contains('nav-mode') || !cur || !shown(cur)) {
+      const start = main.querySelector('.game-card:hover') || (cur && shown(cur) && onScreen(cur) && cur) || cards.find(onScreen) || cards[0];
+      setMode(true);
+      return pick(start);
+    }
+    if (dir === 'Left' || dir === 'Right') {
+      const next = dir === 'Left' ? cur.previousElementSibling : cur.nextElementSibling;
+      if (next && next.classList.contains('game-card')) pick(next);
+      return;
+    }
+    const at = mid(cur), sign = dir === 'Down' ? 1 : -1;
+    const ahead = cards.map(c => { const m = mid(c); return { c, dy: (m.y - at.y) * sign, dx: Math.abs(m.x - at.x) }; }).filter(o => o.dy > at.h / 2);
+    if (!ahead.length) { if (dir === 'Up') main.scrollTo({ top: 0, behavior: 'smooth' }); return; }
+    const row = Math.min(...ahead.map(o => o.dy)) + at.h / 2;
+    pick(ahead.filter(o => o.dy < row).sort((a, b) => a.dx - b.dx)[0].c);
+  }
+
+  function moveInCard(dir) {
+    setMode(true);
+    const items = [...info.querySelectorAll('.modal-box button')].filter(b => shown(b) && !b.disabled);
+    const cur = items.includes(document.activeElement) ? document.activeElement : null;
+    if (!cur) { items.find(b => b.id === 'modal-play-btn')?.focus() ?? items[0]?.focus(); return; }
+    const flat = dir === 'Left' || dir === 'Right', sign = dir === 'Down' || dir === 'Right' ? 1 : -1;
+    const pane = [...info.querySelectorAll('.modal-body, .tab-pane.active, .tab-pane.active *, #global-ach-panel *')]
+      .find(el => el.scrollHeight > el.clientHeight + 4 && /auto|scroll/.test(getComputedStyle(el).overflowY) && shown(el));
+    const onTab = cur.classList.contains('modal-tab');
+    if (onTab && dir === 'Up' && pane && pane.scrollTop > 0) { pane.scrollBy({ top: -160, behavior: 'smooth' }); return; }
+    const at = mid(cur);
+    const next = items.map(b => { const m = mid(b); const along = (flat ? m.x - at.x : m.y - at.y) * sign, off = Math.abs(flat ? m.y - at.y : m.x - at.x); return { b, along, off }; })
+      .filter(o => o.along > 8 && (!flat || o.off < 24)).sort((a, b) => (a.along + a.off * 2) - (b.along + b.off * 2))[0];
+    if (!next) { if (dir === 'Down' && pane) pane.scrollBy({ top: 160, behavior: 'smooth' }); return; }
+    let to = next.b;
+    if (to.classList.contains('modal-tab')) {
+      if (onTab) to.click();                                   // sideways along the tabs switches them
+      else to = info.querySelector('.modal-tab.active') || to; // arriving from above: the open tab
+    }
+    to.focus();
+  }
+
+  let lastMove = 0;
+  document.addEventListener('keydown', e => {
+    if (e.defaultPrevented || e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+    if (e.key === 'Tab') { setMode(false); return; }
+    const dir = /^Arrow(Up|Down|Left|Right)$/.exec(e.key)?.[1];
+    if (!dir && e.key !== 'Enter') return;
+    const where = layer();
+    if (!where) return;
+    if (e.target.matches('input, textarea, select') && !(where === 'grid' && e.target.id === 'search-input' && dir === 'Down')) return;
+    if (dir) {
+      e.preventDefault();
+      if (e.repeat && performance.now() - lastMove < 90) return;
+      lastMove = performance.now();
+      if (where === 'grid') moveInGrid(dir); else moveInCard(dir);
+      return;
+    }
+    // Enter. A held key must not run on through the card and into Play.
+    if (!document.body.classList.contains('nav-mode')) return;
+    const target = where === 'grid' ? navCard() : info.contains(document.activeElement) && document.activeElement;
+    if (!target) return;
+    e.preventDefault();
+    if (!e.repeat) target.click();
+  });
+
+  // ── Controller → keys ──
+  const press = (key, repeat) => {
+    const popup = document.querySelector('[data-bonus-cover-popup]'), dlg = document.querySelector('dialog[open]');
+    if (popup && key === 'Enter') { if (!repeat) popup.shadowRoot?.querySelector('.btn-save')?.click(); return; }
+    if (dlg && key === 'Escape') { dlg.close(''); return; }
+    if (key !== 'Escape' && document.activeElement?.matches('input, textarea, select')) document.activeElement.blur();
+    const el = document.activeElement || document.body;
+    setModeFromPad();
+    const unused = el.dispatchEvent(new KeyboardEvent('keydown', { key, repeat, bubbles: true, cancelable: true }));
+    if (unused && key === 'Enter' && dlg && el.matches('button')) el.click();   // made-up keys don't click by themselves
+  };
+  // Over a dialog or the picker there is no card to pick, but the mouse should still go away.
+  const setModeFromPad = () => { if (layer() !== 'grid') setMode(true); };
+  const readPads = () => {
+    const on = new Set();
+    for (const p of navigator.getGamepads()) {
+      if (!p || !p.connected) continue;
+      const b = i => !!(p.buttons[i] && p.buttons[i].pressed), x = p.axes[0] || 0, y = p.axes[1] || 0, wide = Math.abs(x) > Math.abs(y);
+      if (b(12) || (!wide && y < -0.55)) on.add('ArrowUp');
+      if (b(13) || (!wide && y > 0.55)) on.add('ArrowDown');
+      if (b(14) || (wide && x < -0.55)) on.add('ArrowLeft');
+      if (b(15) || (wide && x > 0.55)) on.add('ArrowRight');
+      if (b(0)) on.add('Enter');
+      if (b(1)) on.add('Escape');
+    }
+    return on;
+  };
+  const nextAt = new Map();   // held key → when it repeats
+  let armed = true, polling = false;
+  const poll = () => {
+    if (![...navigator.getGamepads()].some(p => p && p.connected)) { polling = false; nextAt.clear(); return; }
+    // A game has the controller. Coming back, wait for a full release first, so the press
+    // that quit the game can't open something here.
+    if (!document.hasFocus()) { armed = false; nextAt.clear(); setTimeout(poll, 200); return; }
+    const on = readPads(), now = performance.now();
+    if (!armed) armed = on.size === 0;
+    else {
+      for (const k of [...nextAt.keys()]) if (!on.has(k)) nextAt.delete(k);
+      for (const k of on) {
+        if (!nextAt.has(k)) { nextAt.set(k, now + 380); press(k, false); }
+        else if (k.startsWith('Arrow') && now >= nextAt.get(k)) { nextAt.set(k, now + 120); press(k, true); }
+      }
+    }
+    requestAnimationFrame(poll);
+  };
+  const start = () => { if (!polling) { polling = true; poll(); } };
+  window.addEventListener('gamepadconnected', start);
+  start();   // a pad the page already knows about
 }
 
 // ── Game launching ────────────────────────────────────────────
@@ -2545,8 +2791,7 @@ function openInfoModal(id, tab) {
   document.querySelector('.modal-actions').classList.toggle('editgame-shown', showEditGame);
 
   const coverWrap = document.getElementById('modal-cover-wrap');
-  const _cv = coverVersions[id] || game.coverVersion;
-  coverWrap.innerHTML = `<img src="${coverSrc(id + '.svg')}${_cv ? '?v='+_cv : ''}" alt="${game.title}" onerror="if(this.src.indexOf('.svg')>-1){this.src='${coverSrc(id + '.png')}'}else{this.style.display='none'}">`;
+  coverWrap.innerHTML = `<img src="${cardCoverSrc(id + '.svg', coverVersions[id] || game.coverVersion)}" alt="${game.title}" onerror="if(this.src.indexOf('.svg')>-1){this.src='${coverSrc(id + '.png')}'}else{this.style.display='none'}">`;
 
   refreshInfoModal(id);
 
@@ -2574,6 +2819,7 @@ function openInfoModal(id, tab) {
   updateFavBtn(id);
   SFX.open();
   document.getElementById('info-modal').classList.add('open');
+  if (document.body.classList.contains('nav-mode')) _mpb.focus();
 }
 
 function refreshInfoModal(id) {
@@ -2587,6 +2833,12 @@ function refreshInfoModal(id) {
 function closeInfoModal() {
   document.getElementById('info-modal').classList.remove('open');
   currentGameId = null;
+}
+
+// The player closing the card (✕, backdrop, Escape, pad B). Play and Customize Cover have their own sounds.
+function dismissInfoModal() {
+  SFX.close();
+  closeInfoModal();
 }
 
 function updateFavBtn(gameId) {
@@ -2688,7 +2940,7 @@ function showAchBonusTip(badge, game, b, has) {
   if (!tip) { tip = document.createElement('div'); tip.id = 'ach-bonus-tip'; document.body.appendChild(tip); }
   const v = coverVersions[game.id] || '';
   tip.className = has ? '' : 'locked';
-  tip.innerHTML = `<div class="abt-art"><img src="${coverSrc(game.id + '.' + b.id + '.svg')}?v=${v}" alt="">`
+  tip.innerHTML = `<div class="abt-art"><img src="${coverArt(game.id + '.' + b.id + '.svg', v, 150)}" alt="">`
     + (has ? '' : `<span class="abt-lock">${lockSvg()}</span>`) + `</div>`
     + `<div class="abt-name">${lbEsc(b.name)}</div>`
     + `<div class="abt-sub">${has ? '✓ Bonus cover unlocked' : 'Unlocks this bonus cover'}</div>`;
@@ -3302,15 +3554,11 @@ function switchCoverTab(mode) {
 
   // Preview always shows the composite SVG (image tab included)
   document.getElementById('cover-preview-svg').style.display  = '';
-  document.getElementById('cover-original-img').style.display = 'none';
   document.getElementById('cv-design-panel').style.display    = isDesign ? '' : 'none';
   document.getElementById('cv-image-panel').style.display     = isImage  ? '' : 'none';
   document.getElementById('cv-title-panel').style.display     = isTitle  ? '' : 'none';
   const cvOrigPanel = document.getElementById('cv-original-panel');
   if (cvOrigPanel) cvOrigPanel.style.display = 'none';
-  document.getElementById('cover-save').style.display         = '';
-  document.getElementById('cover-restore').style.display      = 'none';
-  document.getElementById('cover-preview-label').textContent  = isImage ? 'Cover Preview' : 'Design Preview';
   document.querySelectorAll('[data-tab]').forEach(b =>
     b.classList.toggle('active', b.dataset.tab === mode)
   );
@@ -3376,6 +3624,8 @@ function scanBonusCovers(justUnlocked) {
   let seen = {};
   try { seen = JSON.parse(localStorage.getItem('gl_bonus_covers_seen') || '{}') || {}; } catch {}
   for (const g of allGames) {
+    // Equipped bonus cover no longer exists (removed in an update): back to default.
+    if (/^bonus_/.test(g.activeCoverType || '') && !(g.bonusCovers || []).some(b => b.id === g.activeCoverType)) relockBonusCover(g);
     if (!Array.isArray(g.bonusCovers)) continue;
     const unlocked = readAchievements(g.id);
     for (const b of g.bonusCovers) {
@@ -3389,13 +3639,7 @@ function scanBonusCovers(justUnlocked) {
   pumpBonusQueue();
 }
 async function relockBonusCover(game) {
-  try {
-    const r = await api.selectNativeCover(game.id, 'default');
-    game.activeCoverType = 'default';
-    if (typeof r === 'number') coverVersions[game.id] = r;
-    await api.saveGames(allGames);
-    renderGrid(); renderRecentlyPlayed(); renderFavorites();
-  } catch {}
+  try { await equipCover(game, 'default', { byHand: false }); } catch {}
 }
 function pumpBonusQueue() {
   if (_bonusShowing || !_bonusQueue.length) return;
@@ -3424,15 +3668,7 @@ function pumpBonusQueue() {
     buttons: [
       { label: 'Later', onClick: done },
       { label: 'Equip now', primary: true, onClick: async () => {
-        try {
-          const r = await api.selectNativeCover(game.id, b.id);
-          game.activeCoverType = b.id;
-          exemptFromWall(game.id);
-          if (typeof r === 'number') coverVersions[game.id] = r;
-          await api.saveGames(allGames);
-          renderGrid(); renderRecentlyPlayed(); renderFavorites();
-          SFX.success();
-        } catch {}
+        try { await equipCover(game, b.id); SFX.success(); } catch {}
         done();
       } },
     ],
@@ -3447,9 +3683,7 @@ function openCoverModal(gameId) {
   // This opens the designer directly (no list) — the cover is committed on import.
   if (gameId === '__new__') {
     designerReturnToList = false;
-    document.getElementById('cv-list-ui').style.display = 'none';
-    document.getElementById('cv-designer-actions').style.display = 'none';
-    openDesigner(newGameCoverCfg, '🎨 Design Cover');
+    openDesigner(newGameCoverCfg);
     SFX.open();
     document.getElementById('cover-modal').classList.add('open');
     return;
@@ -3463,22 +3697,23 @@ function openCoverModal(gameId) {
 
 // Open the shared cover designer (used by the import flow and by "Add new").
 // cfgSource: a coverConfig to seed from, or null for fresh defaults.
-function openDesigner(cfgSource, titleText) {
-  document.getElementById('cv-imported-ui').style.display = '';
-  document.getElementById('cv-list-ui').style.display = 'none';
-  // The designer needs the wide two-column layout; the list view gets its own
-  // narrower, art-forward proportions (see .list-mode in style.css).
+function openDesigner(cfgSource) {
   document.getElementById('cover-modal').classList.remove('list-mode');
-  document.getElementById('cover-modal-title').textContent = titleText;
   coverCfg = Object.assign({}, COVER_CFG_DEFAULTS, cfgSource || {});
   coverCfg.imageDataUrl = (cfgSource && cfgSource.imageDataUrl) || null;
   document.getElementById('cv-bg').value    = coverCfg.bg;
   document.getElementById('cv-line').value  = coverCfg.lineColor;
   document.getElementById('cv-title').value = coverCfg.titleColor;
   document.getElementById('cv-icon-display').textContent = coverCfg.icon;
-  document.querySelectorAll('#cv-patterns .pattern-btn').forEach(b =>
-    b.classList.toggle('active', b.dataset.pattern === coverCfg.pattern)
-  );
+  document.querySelectorAll('#cv-patterns .pattern-btn').forEach(b => {
+    b.classList.toggle('active', b.dataset.pattern === coverCfg.pattern);
+    // Drawn once; CSS recolours it (currentColor). Cropped in so thin patterns still read.
+    if (!b.firstChild) {
+      const lines = b.dataset.pattern === 'lines';
+      b.innerHTML = `<svg viewBox="${lines ? '90 305 500 750' : '250 485 180 270'}" preserveAspectRatio="xMidYMid slice">`
+        + genPattern(b.dataset.pattern, 'currentColor').replace(/clip-path="[^"]*"/g, '') + '</svg>';
+    }
+  });
   emojiPanelOpen = false;
   document.getElementById('cv-image-preview').style.display = 'none';
   document.getElementById('cv-image-placeholder').style.display = '';
@@ -3489,21 +3724,14 @@ function openDesigner(cfgSource, titleText) {
   renderCoverPreview();
 }
 
-// Show the vertical list of available covers for a game.
+// The cover picker: every cover of the game on one stage (.list-mode in style.css).
 async function openCoverListView(game) {
-  document.getElementById('cv-imported-ui').style.display = 'none';
-  document.getElementById('cv-list-ui').style.display = '';
-  document.getElementById('cv-designer-actions').style.display = 'none';
   document.getElementById('cover-modal').classList.add('list-mode');
-  document.getElementById('cover-modal-title').textContent = '🎨 Choose Cover';
+  document.getElementById('cvs-game').textContent = game.title;
   designerReturnToList = false;
-  // Left pane: show the selected-cover image, hide the live design preview & its buttons
-  document.getElementById('cover-preview-svg').style.display  = 'none';
-  document.getElementById('cover-original-img').style.display = '';
-  document.getElementById('cover-save').style.display    = 'none';
-  document.getElementById('cover-restore').style.display = 'none';
 
   await buildCoverListEntries(game);
+  if (coverGameId !== game.id) return;   // closed while the folder was being read
   const active = shownCover(game);
   coverListSelected = coverListEntries.some(e => e.id === active)
     ? active
@@ -3557,107 +3785,177 @@ async function buildCoverListEntries(game) {
 }
 
 function renderCoverList(game) {
-  const list = document.getElementById('cv-cover-list');
-  if (!list) return;
-  const canDelete = coverListEntries.length > 1; // never delete the only remaining cover
-  list.innerHTML = coverListEntries.map(e => {
-    const sel = e.id === coverListSelected ? ' selected' : '';
-    const isActiveCover = e.id === shownCover(game);
-    const activeMark = isActiveCover ? '<span class="cv-list-active" title="Currently active">✓</span>' : '';
-    // The equipped cover can't be deleted — show a greyed-out button with an explanatory tooltip.
-    const del = (!e.builtin && canDelete)
-      ? (isActiveCover
-          ? `<button class="cv-list-del disabled" data-del="${e.id}" title="You can't delete your currently equipped cover">🗑️</button>`
-          : `<button class="cv-list-del" data-del="${e.id}" title="Delete cover">🗑️</button>`)
-      : '';
-    const lock = e.locked ? '<span class="cv-list-lock" title="Locked">' + lockSvg() + '</span>' : '';
-    return `<div class="cv-list-row${sel}${e.locked ? ' locked' : ''}" data-variant="${e.id}">`
-      + `<span class="cv-list-name">${e.bonus ? bonusBadgeHtml(e) : ''}${e.name}</span>`
-      + `<span class="cv-list-right">${lock}${activeMark}${del}</span>`
-      + `</div>`;
+  const stage = document.getElementById('cv-cover-list');
+  const v = Date.now();   // a custom cover can be re-made under the same name
+  const px = coverStageSize(stage).big;
+  const equipped = shownCover(game);
+  stage.innerHTML = coverListEntries.map(e => {
+    const file = `${game.id}.${e.id}.svg`;
+    // The card-size bitmap is usually ready already, so it stands in until the big one is.
+    const bg = `style="background-image:url('${cardCoverSrc(file, v)}')"`;
+    const img = `<img src="${coverArt(file, v, px)}" alt="" draggable="false">`;
+    // Locked bonus cover: the same art greyed out, under a big lock.
+    const art = e.locked
+      ? `<span class="cvs-card"><span class="cv-locked" ${bg}>${img}</span><span class="cv-locked-lock">${lockSvg()}</span></span>`
+      : `<span class="cvs-card" ${bg}>${img}<span class="cvs-glare"></span></span>`;
+    return `<button class="cvs-tile${e.locked ? ' locked' : ''}" data-variant="${e.id}" aria-label="${lbEsc(e.name)}">${art}`
+      + (e.bonus ? bonusBadgeHtml(e) : '')
+      + (e.id === equipped ? '<span class="cvs-tick">✓</span>' : '') + '</button>';
   }).join('');
+  stage.classList.add('snap');   // first layout: no flying in from the middle
+  layoutCovers();
+  void stage.offsetWidth;
+  stage.classList.remove('snap');
+}
+
+// Picked cover's width, the scale of the others and the gap between them. As tall as the stage
+// allows, shrunk until the row fits side by side; at a fifth of the stage only the others shrink.
+// Nothing ever overlaps, so every badge shows.
+// ponytail: past ~12 covers in the smallest window the others get tiny; page the row if that happens.
+function coverStageSize(stage) {
+  const W = stage.clientWidth, tall = (stage.clientHeight - 56) / 1.5, others = coverListEntries.length - 1;
+  const room = gap => W - 72 - 30 * Math.min(others, 2) - gap * Math.max(0, others - 2);
+  const fits = room(26) / (1 + 0.62 * others);
+  if (fits >= Math.min(tall, W * 0.2)) return { small: 0.62, gap: 26, big: Math.floor(Math.min(tall, fits)) };
+  const big = Math.floor(Math.min(tall, W * 0.2));
+  return { small: Math.min(0.62, (room(18) - big) / big / others), gap: 18, big };
+}
+// One row centred on the stage, the picked cover large.
+function layoutCovers() {
+  const stage = document.getElementById('cv-cover-list');
+  const tiles = [...stage.children];
+  if (!tiles.length) return;
+  const { big, small, gap } = coverStageSize(stage);
+  const sel = Math.max(0, tiles.findIndex(t => t.dataset.variant === coverListSelected));
+  const n = tiles.length;
+  const near = big * (1 + small) / 2 + 30;                     // picked ↔ its neighbour, centre to centre
+  const step = big * small + gap;
+  const xs = tiles.map((_, i) => { const d = i - sel; return d === 0 ? 0 : Math.sign(d) * (near + (Math.abs(d) - 1) * step); });
+  const half = i => big * (i === sel ? 1 : small) / 2;
+  const mid = (xs[0] - half(0) + xs[n - 1] + half(n - 1)) / 2;
+  stage.style.setProperty('--w', big + 'px');
+  tiles.forEach((t, i) => {
+    t.style.setProperty('--x', Math.round(xs[i] - mid) + 'px');
+    t.style.setProperty('--s', i === sel ? 1 : small);
+    t.style.setProperty('--turn', i === sel ? '0deg' : (i < sel ? 16 : -16) + 'deg');
+    t.style.zIndex = 50 - Math.abs(i - sel);
+  });
 }
 
 function selectCoverListItem(variantId, game) {
-  coverListSelected = variantId;
-  document.querySelectorAll('#cv-cover-list .cv-list-row').forEach(r =>
-    r.classList.toggle('selected', r.dataset.variant === variantId)
-  );
-  const v = Date.now();
   const entry = coverListEntries.find(e => e.id === variantId);
-  const locked = !!(entry && entry.locked);
-  document.getElementById('cover-choose').disabled = locked;
-  const label = document.getElementById('cover-preview-label');
-  if (locked) {
-    // Locked bonus cover: never the full-size art, just a small grey thumbnail under a big lock.
-    document.getElementById('cover-original-img').innerHTML =
-      `<div class="cv-locked"><img src="${coverSrc(game.id + '.' + variantId + '.svg')}?v=${v}" alt=""><span class="cv-locked-lock">${lockSvg()}</span></div>`;
-    label.innerHTML = `<b>${lbEsc(entry.name)}</b><div class="cv-locked-req">Unlock: ${lbEsc(entry.ach.icon || '🏆')} ${lbEsc(entry.ach.label)}${entry.ach.desc ? ' — ' + lbEsc(entry.ach.desc) : ''}</div>`;
-    return;
-  }
-  document.getElementById('cover-original-img').innerHTML =
-    `<img src="${coverSrc(game.id + '.' + variantId + '.svg')}?v=${v}" alt="${entry ? entry.name : ''}" onerror="this.src='${coverSrc(game.id + '.svg')}?v=${v}'">`;
-  label.textContent = entry ? entry.name : 'Cover';
-  if (entry && entry.bonus) label.innerHTML = `<b>${lbEsc(entry.name)}</b><div class="cv-locked-req">Unlocked by: ${lbEsc(entry.ach.icon || '🏆')} ${lbEsc(entry.ach.label)}</div>`;
+  if (!entry) return;
+  coverListSelected = variantId;
+  document.querySelectorAll('#cv-cover-list .cvs-tile').forEach(t => {
+    t.classList.toggle('selected', t.dataset.variant === variantId);
+    t.style.removeProperty('--rx'); t.style.removeProperty('--ry');
+  });
+  layoutCovers();
+  const equipped = variantId === shownCover(game);
+  const choose = document.getElementById('cover-choose');
+  choose.disabled = !!entry.locked || equipped;
+  choose.textContent = entry.locked ? 'Locked' : equipped ? '✓ Equipped' : 'Equip';
+  // The equipped cover, and the last one left, can't be deleted.
+  document.getElementById('cvs-delete').style.display =
+    !entry.builtin && !equipped && game.activeCoverType !== variantId && coverListEntries.length > 1 ? '' : 'none';
+  const ach = entry.ach && `${lbEsc(entry.ach.icon || '🏆')} ${lbEsc(entry.ach.label)}`;
+  document.getElementById('cvs-info').innerHTML = `<b>${lbEsc(entry.name)}</b>`
+    + (entry.locked ? `<div class="cv-locked-req">Unlock: ${ach}${entry.ach.desc ? ' — ' + lbEsc(entry.ach.desc) : ''}</div>`
+      : entry.bonus ? `<div class="cv-locked-req">Unlocked by: ${ach}</div>` : '');
+  setCoverAmbient(entry.locked ? null : document.querySelector('#cv-cover-list .selected img').src);
 }
 
-// "Choose Cover" — commit the highlighted variant as the active cover and close.
+// Wash the panel in the picked cover's colours, cross-fading from the last one.
+let _ambientSeq = 0;
+async function setCoverAmbient(src) {
+  const seq = ++_ambientSeq, box = document.getElementById('cvs-ambient');
+  const c = document.createElement('canvas');
+  c.width = 160; c.height = 120;
+  if (src) {
+    const img = new Image();
+    img.src = src;
+    try { await img.decode(); } catch { return; }
+    if (seq !== _ambientSeq) return;
+    const g = c.getContext('2d');
+    g.filter = 'blur(14px)';
+    g.drawImage(img, -30, -30, 220, 180);   // past the edges, so the blur doesn't fade there
+  }
+  const old = [...box.children];
+  box.appendChild(c);
+  setTimeout(() => old.forEach(o => o.remove()), 500);
+}
+
+function stepCover(dir) {
+  const game = allGames.find(g => g.id === coverGameId);
+  const i = coverListEntries.findIndex(e => e.id === coverListSelected) + dir;
+  if (!game || !coverListEntries[i]) return;
+  SFX.click();
+  selectCoverListItem(coverListEntries[i].id, game);
+}
+
+// "Equip": commit the picked cover, stamp it, and close.
 async function confirmCoverChoice() {
   if (!coverGameId || !coverListSelected) return;
-  const game = allGames.find(g => g.id === coverGameId);
+  const id = coverGameId, variant = coverListSelected;
+  const game = allGames.find(g => g.id === id);
   if (!game) return;
-  if ((coverListEntries.find(e => e.id === coverListSelected) || {}).locked) return;
-  const r = await api.selectNativeCover(coverGameId, coverListSelected); // copies variant → active .svg
-  game.activeCoverType = coverListSelected;
-  exemptFromWall(coverGameId);
-  if (typeof r === 'number') coverVersions[coverGameId] = r; // 'unchanged' = already showing this art; keep the cached URL
-  await api.saveGames(allGames);
-  renderGrid();
-  renderRecentlyPlayed();
-  renderFavorites();
+  if ((coverListEntries.find(e => e.id === variant) || {}).locked) return;
+  document.getElementById('cover-choose').disabled = true;   // no double equip
+  await equipCover(game, variant);
   SFX.success();
-  closeCoverModal();
+  const tile = document.querySelector(`#cv-cover-list [data-variant="${CSS.escape(variant)}"]`);
+  if (tile) {
+    document.querySelectorAll('#cv-cover-list .cvs-tick').forEach(t => t.remove());
+    tile.insertAdjacentHTML('beforeend', '<span class="cvs-tick">✓</span>');
+    tile.classList.add('equipping');
+    await new Promise(r => setTimeout(r, 520));
+  }
+  if (coverGameId === id) closeCoverModal();
+}
+
+// In-app yes/no. Cancel left, confirm right; Esc and a click outside cancel.
+function askConfirm(text, yes) {
+  return new Promise(resolve => {
+    const d = document.createElement('dialog');
+    d.className = 'ask';
+    d.innerHTML = `<form method="dialog">${lbEsc(text)}<div><button class="cvs-btn cvs-btn-quiet" value="" autofocus>Cancel</button><button class="cvs-btn ask-yes" value="yes">${lbEsc(yes)}</button></div></form>`;
+    d.addEventListener('keydown', e => {
+      e.stopPropagation();   // Esc must not also close what's behind
+      if (e.key === 'ArrowLeft' || e.key === 'ArrowRight') d.querySelectorAll('button')[e.key === 'ArrowLeft' ? 0 : 1].focus();
+    });
+    d.addEventListener('click', e => { e.stopPropagation(); if (e.target === d) d.close(''); });
+    d.addEventListener('close', () => { d.remove(); resolve(d.returnValue === 'yes'); });
+    document.body.appendChild(d);
+    d.showModal();
+  });
 }
 
 async function deleteCoverListItem(variantId) {
   const game = allGames.find(g => g.id === coverGameId);
   if (!game) return;
-  if (game.activeCoverType === variantId) return; // can't delete the currently equipped cover
+  if (game.activeCoverType === variantId || shownCover(game) === variantId) return; // never the equipped cover
   if (coverListEntries.length <= 1) return; // safety: must keep at least one cover
   const entry = coverListEntries.find(e => e.id === variantId);
-  if (!confirm(`Delete "${entry ? entry.name : 'this cover'}"?`)) return;
+  if (!await askConfirm(`Delete "${entry ? entry.name : 'this cover'}"?`, 'Delete')) return;
   await api.deleteCoverVariant(game.id, variantId);
   game.customCovers = (game.customCovers || []).filter(c => c.id !== variantId);
-  // If we deleted the active cover, fall back to the first remaining one
-  if (game.activeCoverType === variantId) {
-    const remaining = coverListEntries.filter(e => e.id !== variantId);
-    const fallback = remaining[0] ? remaining[0].id : null;
-    if (fallback) {
-      const rf = await api.selectNativeCover(game.id, fallback);
-      game.activeCoverType = fallback;
-      if (typeof rf === 'number') coverVersions[game.id] = rf;
-    }
-  }
   await api.saveGames(allGames);
-  renderGrid();
-  renderRecentlyPlayed();
-  renderFavorites();
-  SFX.click && SFX.click();
+  SFX.click();
   await openCoverListView(game);
 }
 
 // "Add new" — open the shared designer for a fresh custom cover.
 function addNewCoverFromList() {
   designerReturnToList = true;
-  openDesigner(null, '🎨 Design Cover');
-  document.getElementById('cv-designer-actions').style.display = '';
-  document.getElementById('cover-save').style.display = '';
+  openDesigner(null);
 }
 
-// "Back to list" from the designer (discards the in-progress design).
+// "Back" from the designer (discards the in-progress design): to the picker, or to
+// the import form it was opened from.
 async function backToList() {
   const game = allGames.find(g => g.id === coverGameId);
   if (game) await openCoverListView(game);
+  else closeCoverModal();
 }
 
 // ── Cover modal helpers ────────────────────────────────────────
@@ -3667,8 +3965,6 @@ function closeCoverModal() {
   emojiPanelOpen = false;
   designerReturnToList = false;
   document.getElementById('emoji-panel').style.display = 'none';
-  const da = document.getElementById('cv-designer-actions');
-  if (da) da.style.display = 'none';
   // Opened from a game card's Customize Cover button → land back on that card.
   const back = coverReturnToCard;
   coverReturnToCard = null;
@@ -3684,7 +3980,17 @@ function renderCoverPreview() {
     game = allGames.find(g => g.id === coverGameId);
   }
   if (!game) return;
-  document.getElementById('cover-preview-svg').innerHTML = generateCoverSVG(game, coverCfg);
+  const el = document.getElementById('cover-preview-svg');
+  el.innerHTML = generateCoverSVG(game, coverCfg);
+  const box = el.closest('.pop').style;
+  box.setProperty('--cv-bg', coverCfg.bg);
+  box.setProperty('--cv-line', coverCfg.lineColor);
+  setCoverGlow(el, coverCfg);
+}
+
+// Lights the popup behind a designed cover in that cover's colour (.pop in style.css).
+function setCoverGlow(el, cfg) {
+  el.closest('.pop').style.setProperty('--glow', cfg.imageDataUrl ? 'var(--accent)' : cfg.bg);
 }
 
 function toggleEmojiPanel() {
@@ -3732,23 +4038,8 @@ async function saveCoverAndClose() {
   await api.saveGames(allGames);
   SFX.success();
   designerReturnToList = false;
-  document.getElementById('cv-designer-actions').style.display = 'none';
   await openCoverListView(game);
   selectCoverListItem(variantId, game);
-}
-
-async function restoreDefaultCover() {
-  if (!coverGameId) return;
-  const r = await api.selectNativeCover(coverGameId, 'default');
-  const game = allGames.find(function(g) { return g.id === coverGameId; });
-  if (game) game.activeCoverType = 'default';
-  exemptFromWall(coverGameId);
-  if (typeof r === 'number') coverVersions[coverGameId] = r;
-  await api.saveGames(allGames);
-  renderGrid();
-  renderRecentlyPlayed();
-  renderFavorites();
-  closeCoverModal();
 }
 
 function updateCustomizePanelState() {
@@ -3788,6 +4079,7 @@ function applyAccent(accent, accent2) {
 function setCardSize(size) {
   persistKey('gl_card_size', size);
   applyCardSize(size);
+  renderFavorites();   // a different number fits
   updateCustomizePanelState();
 }
 
@@ -4020,31 +4312,71 @@ function exemptFromWall(gameId) {
   updateCustomizePanelState();
 }
 
+// Point one game's active cover file at a variant. True when its art changed.
+async function pointCover(id, variant) {
+  const r = await api.selectNativeCover(id, variant);
+  if (typeof r === 'number') coverVersions[id] = r;   // 'unchanged' = same art, keep the URL
+  return typeof r === 'number';
+}
+// Put a game's current cover on every card showing it. The old art stays up until the new
+// bitmap is decoded, so a card never goes blank and nothing else on the page re-renders.
+async function swapCover(id) {
+  const cv = coverVersions[id];
+  const next = new Image();
+  next.src = cardCoverSrc(id + '.svg', cv);
+  await next.decode().catch(() => {});
+  if (coverVersions[id] !== cv) return;   // changed again meanwhile; that swap paints it
+  document.querySelectorAll(`.game-card[data-id="${CSS.escape(id)}"] .card-cover img, .fav-more img[data-cover="${CSS.escape(id)}"]`).forEach(img => {
+    img.dataset.svg = coverSrc(id + '.svg') + '?v=' + cv;
+    img.src = next.src;
+  });
+}
+// The player picked a cover for one game (byHand: false = the launcher had to).
+async function equipCover(game, variant, { byHand = true } = {}) {
+  const changed = await pointCover(game.id, variant);
+  game.activeCoverType = variant;
+  if (byHand) exemptFromWall(game.id);
+  await api.saveGames(allGames);
+  if (changed) swapCover(game.id);
+}
+// Which waiting game to update next: the topmost card on screen right now, then on down
+// the page. Asked again before every cover, so scrolling mid-switch moves the queue along.
+function nextCoverUp(waiting) {
+  let best = null, bestScore = Infinity;
+  document.querySelectorAll('.game-card').forEach(card => {
+    if (!waiting.has(card.dataset.id)) return;
+    const r = card.getBoundingClientRect();
+    const onScreen = r.bottom > 0 && r.top < innerHeight && r.right > 0 && r.left < innerWidth;
+    const score = (onScreen ? 0 : 1e7) + Math.abs(Math.round(r.top)) * 1e3 + Math.abs(r.left) / 100;
+    if (score < bestScore) { bestScore = score; best = card.dataset.id; }
+  });
+  return best || waiting.values().next().value;   // the rest are filtered out of the grid
+}
+
+let _wallRun = 0;
 async function setAllCovers(style) {
   const prev = localStorage.getItem('gl_cover_style') || 'preferred';
   if (style === 'bonus' && prev !== 'bonus') persistKey('gl_cover_bonus_base', prev);
   persistKey('gl_cover_style', style);
   persistKey('gl_cover_wall_exempt', '[]');   // a new wall style applies to every game again
-  // Only covers whose file actually changes get a new ?v= (selectNativeCover
-  // returns the rewritten file's mtime, or 'unchanged'). Re-pressing the
-  // active style, or games already displaying the target art, keep their
-  // stable URL → served from the covers:// cache instantly instead of
-  // re-fetching all 26 files. Changed covers bust to the new mtime, which is
-  // the same version listCovers reports next launch → still cached then.
+  updateCustomizePanelState();
+  // A few covers at a time, so the launcher stays live and the wall fills in from the top.
   // Every style changes the *displayed* cover only. We deliberately do NOT touch
   // g.activeCoverType or save games.json, so each game's stored pick survives —
   // clicking "Preferred" puts everything back.
-  for (const g of allGames) {
-    if (g.party === 'imported' && (style === 'default' || style === 'minimalist')) continue; // no native default/minimalist cover
-    try {
-      const r = await window.electronAPI.selectNativeCover(g.id, wallCoverFor(g, style));
-      if (typeof r === 'number') coverVersions[g.id] = r;
-    } catch {}
-  }
-  renderGrid();
-  renderRecentlyPlayed();
-  renderFavorites();
-  updateCustomizePanelState();
+  const run = ++_wallRun;
+  const waiting = new Set(allGames
+    .filter(g => !(g.party === 'imported' && (style === 'default' || style === 'minimalist'))) // no native default/minimalist cover
+    .map(g => g.id));
+  const fill = async () => {
+    while (waiting.size && run === _wallRun) {   // a newer pick takes over from this one
+      const id = nextCoverUp(waiting);
+      waiting.delete(id);
+      const g = allGames.find(x => x.id === id);
+      try { if (g && await pointCover(id, wallCoverFor(g, style))) await swapCover(id); } catch {}
+    }
+  };
+  await Promise.all([fill(), fill(), fill()]);
 }
 
 // ── Dev Shelf ─────────────────────────────────────────────────
@@ -4057,9 +4389,9 @@ let dsOpen = false;
 let dsScanning = false;
 let dsSort = localStorage.getItem('gl_ds_sort') === 'name' ? 'name' : 'recent';
 let dsSearch = '';
-let dsTab = ['ideas', 'published'].includes(localStorage.getItem('gl_ds_tab')) ? localStorage.getItem('gl_ds_tab') : 'projects';
+let dsTab = ['onboarded', 'tools', 'ideas', 'published'].includes(localStorage.getItem('gl_ds_tab')) ? localStorage.getItem('gl_ds_tab') : 'projects';
 // Partner mode (_dev/partner.json, an outside dev's source run): getAppInfo().partner.
-// Non-null adds the Published tab and the Submit-for-onboarding button.
+// Non-null turns Partners into his My Games tab and shows the toolbar's Submit for onboarding.
 let dsPartner = null;
 let dsPub = null;          // last partnerScan() result, null = not scanned yet
 let dsPubBusy = {};        // gameId → true while its build runs
@@ -4131,6 +4463,12 @@ function dsFreshClass(ms) {
   return 'ds-fresh-cold';
 }
 
+// Onboarded games go by their library title (spectre-2 → Spectre); their hidden helper folders don't.
+function dsTitle(p) {
+  const g = p.gameId && !p.hidden && allGames.find(x => x.id === p.gameId);
+  return g ? g.title : dsPrettyName(p.name);
+}
+
 function dsProject(name) {
   return (dsProjects || []).find(p => p.name === name) || null;
 }
@@ -4142,13 +4480,19 @@ function dsCardHTML(p) {
   const esc = escapeHtmlWN;
   const emoji = p.emoji || dsAutoEmoji(p.name);
   const cx = p.complexity || 'medium';
+  // An onboarded game shows its library cover; buried mini cards are too small for one.
+  const g = p.gameId && !p.buried && allGames.find(x => x.id === p.gameId);
+  // The Onboarded tab is scanned by picture, so there it runs the full card width.
+  const big = g && dsTab === 'onboarded';
+  const cover = g
+    ? `<img class="${big ? 'ds-cover-big' : 'ds-pub-cover'}" src="${esc(coverArt(g.id + '.svg', coverVersions[g.id] || g.coverVersion, big ? 360 : 68))}" alt="" loading="lazy">`
+    : `<button class="ds-emoji" title="Change symbol">${emoji}</button>`;
 
   // Play row: the resolved build (pinned file, else newest .html in the folder).
   const play = p.playFile
     ? `<button class="ds-play" title="Play ${esc(p.playFile)}">
          <span class="ds-play-glyph">▶</span>
-         <span class="ds-play-file">${esc(p.playFile)}</span>
-         ${p.playPinned ? '<span class="ds-play-pin" title="Pinned to this file">📌</span>' : ''}
+         <span class="ds-play-file">${esc(p.playFile.replace(/^(\.\.\/)+/, ''))}</span>
        </button>
        <button class="ds-play-edit" title="Play a different file">✎</button>`
     : `<div class="ds-play-none">no .html to play</div>
@@ -4192,19 +4536,20 @@ function dsCardHTML(p) {
   return `
   <div class="ds-card${p.pinned && !p.hidden ? ' ds-pinned' : ''}${p.buried ? ' ds-mini' : ''}" data-name="${esc(p.name)}" title="Open ${esc(p.name)} in Explorer">
     ${p.pinned && !p.hidden ? '<span class="ds-pin-badge" title="Pinned">📌</span>' : ''}
+    ${big ? cover : ''}
     <div class="ds-card-top">
-      <button class="ds-emoji" title="Change symbol">${emoji}</button>
+      ${big ? '' : cover}
       <div class="ds-title-wrap">
-        <div class="ds-title"><span class="ds-dot ${dsFreshClass(p.lastActivity)}"></span>${esc(dsPrettyName(p.name))}</div>
+        <div class="ds-title"><span class="ds-dot ${dsFreshClass(p.lastActivity)}"></span>${esc(dsTitle(p))}</div>
         <div class="ds-sub">
           <span>${dsAgo(p.lastActivity)}</span>
-          <button class="ds-cx ds-cx-${cx}" title="Build complexity — click to change">${DS_CX_LABEL[cx]}</button>
+          ${p.tool ? '' : `<button class="ds-cx ds-cx-${cx}" title="Build complexity — click to change">${DS_CX_LABEL[cx]}</button>`}
         </div>
       </div>
     </div>
     <div class="ds-play-row">${play}</div>
+    ${(p.tools || []).length ? `<button class="ds-tools-btn">🧰 Tools (${p.tools.length})</button>` : ''}
     <button class="ds-log-strip" title="Open the dev log">${logStatus}${logChips}</button>
-    ${dsPartner ? '<button class="ds-onb-btn" title="Get this game ready to join Pickle Arcade">📤 Submit for onboarding</button>' : ''}
     <div class="ds-foot-row">
       <div class="ds-foot">${p.fileCount}${p.capped ? '+' : ''} files · ${dsFmtBytes(p.totalBytes)}</div>
       <div class="ds-spark" title="Files touched, last 14 days">${bars}</div>
@@ -4243,9 +4588,11 @@ function renderDevShelf() {
   }
 
   const q = dsSearch.trim().toLowerCase();
-  const match = p => !q || p.name.toLowerCase().includes(q) || dsPrettyName(p.name).toLowerCase().includes(q);
+  const onb = dsTab === 'onboarded', tls = dsTab === 'tools';   // Workshop, Onboarded and Tools share this view
+  const match = p => !!p.gameId === onb && !!p.tool === tls && !dsIsOther(p) && (!q || p.name.toLowerCase().includes(q)
+    || dsPrettyName(p.name).toLowerCase().includes(q) || dsTitle(p).toLowerCase().includes(q));
   const sortFn = dsSort === 'name'
-    ? (a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' })
+    ? (a, b) => dsTitle(a).localeCompare(dsTitle(b), undefined, { sensitivity: 'base' })
     : (a, b) => b.lastActivity - a.lastActivity;
 
   const visible = dsProjects.filter(p => !p.hidden && match(p))
@@ -4254,12 +4601,12 @@ function renderDevShelf() {
   const buried = dsProjects.filter(p => p.hidden && p.buried && match(p)).sort(sortFn);
 
   count.textContent = dsScanning ? 'rescanning…'
-    : visible.length + ' project' + (visible.length === 1 ? '' : 's')
+    : visible.length + (onb ? ' game' : tls ? ' tool' : ' project') + (visible.length === 1 ? '' : 's')
       + (hidden.length ? ' · ' + hidden.length + ' hidden' : '')
       + (buried.length ? ' · ' + buried.length + ' buried' : '');
 
   grid.innerHTML = visible.length ? visible.map(dsCardHTML).join('')
-    : `<div class="empty-state"><div class="big-icon">🛠</div><div>${q ? 'No projects match "' + escapeHtmlWN(dsSearch) + '"' : 'No projects in _dev'}</div></div>`;
+    : `<div class="empty-state"><div class="big-icon">🛠</div><div>${q ? 'Nothing matches "' + escapeHtmlWN(dsSearch) + '"' : (onb ? 'Nothing onboarded yet' : tls ? 'No tools yet' : 'No projects in _dev')}</div></div>`;
   hiddenSec.style.display = hidden.length ? '' : 'none';
   hiddenGrid.innerHTML = hidden.map(dsCardHTML).join('');
   buriedSec.style.display = buried.length ? '' : 'none';
@@ -4297,11 +4644,16 @@ function renderDsNotes() {
 async function dsScan() {
   if (dsScanning) return;
   dsScanning = true;
-  renderDevShelf();
-  try {
-    const r = await api.devShelfScan();
-    if (r && Array.isArray(r.projects)) { dsDir = r.dir; dsProjects = r.projects; }
-  } catch {}
+  const load = async (saved) => {
+    try {
+      const r = await api.devShelfScan(saved);
+      if (r && Array.isArray(r.projects)) { dsDir = r.dir; dsProjects = r.projects; }
+    } catch {}
+  };
+  // First open since launch: last time's cards at once, the real scan behind them.
+  if (dsProjects === null) { renderDevShelf(); await load(true); renderDevShelf(); }
+  else if (['projects', 'onboarded', 'tools'].includes(dsTab)) document.getElementById('ds-count').textContent = 'rescanning…';
+  await load(false);
   dsScanning = false;
   renderDevShelf();
 }
@@ -4343,15 +4695,13 @@ function dsOpenEmojiPop(anchorBtn, name) {
 function toggleDevShelf(open) {
   dsOpen = typeof open === 'boolean' ? open : !dsOpen;
   document.body.classList.toggle('devshelf-open', dsOpen);
-  const btn = document.getElementById('devshelf-btn');
-  if (btn) {
-    btn.textContent = dsOpen ? '🎮 Back to Arcade' : '🛠 Dev Shelf';
-    btn.classList.toggle('devshelf-btn-active', dsOpen);
-  }
+  dsBtnLabel();
   dsCloseEmojiPop();
   if (dsOpen) {
     document.getElementById('main').scrollTop = 0;
     dsScan();   // fresh mtimes every time the shelf opens
+    dsPubScan();   // whatever the tab, so Partners is ready when he swaps to it
+    dsLoadRequests();
   }
 }
 
@@ -4394,9 +4744,11 @@ function dsGridClick(e) {
 
   if (e.target.closest('.ds-play')) {
     const p = dsProject(name);
-    if (p && p.playFile) api.devShelfPlay(name, p.playFile).catch(() => {});
+    if (p && p.playFile) dsPlay(name, p.playFile);
     return;
   }
+
+  if (e.target.closest('.ds-tools-btn')) { dsOpenTools(name); return; }
 
   const playEdit = e.target.closest('.ds-play-edit');
   if (playEdit) {
@@ -4407,9 +4759,28 @@ function dsGridClick(e) {
   }
 
   if (e.target.closest('.ds-log-strip')) { dsOpenLog(name); return; }
-  if (e.target.closest('.ds-onb-btn')) { dsOpenOnboard(name); return; }
 
   api.devShelfOpen(name).catch(() => {});
+}
+
+// A dev page opens in a plain dev window; a library game launches the normal way (stats and all).
+function dsPlay(name, rel) {
+  const g = allGames.find(x => '../../' + x.fileName === rel);
+  if (g) launchGame(g.id);
+  else api.devShelfPlay(name, rel).catch(() => {});
+}
+
+// ── Tools popup ──
+function dsOpenTools(name) {
+  const p = dsProject(name);
+  if (!p) return;
+  document.getElementById('ds-tools-emoji').textContent = p.emoji || dsAutoEmoji(name);
+  document.getElementById('ds-tools-title').textContent = dsTitle(p) + ' Tools';
+  const list = document.getElementById('ds-tools-list');
+  list.dataset.name = name;
+  list.innerHTML = p.tools.map(t => `<button class="ds-tool" data-rel="${escapeHtmlWN(t.rel)}">${escapeHtmlWN(t.label)}</button>`).join('');
+  document.getElementById('ds-tools-modal').classList.add('open');
+  list.firstElementChild.focus();
 }
 
 // ── Play-file picker ──────────────────────────────────────────
@@ -4451,7 +4822,7 @@ function dsOpenPlayPop(anchorBtn, name) {
 // Reads/writes _dev/<project>/DEVLOG.md. The file is the real record; this
 // modal is just a comfortable way to keep it current between sessions.
 let dsLogName = null;
-let dsLogPub = false;   // true = a Published game's partners/<p>/<id>/DEVLOG.md
+let dsLogPub = false;   // true = a My Games / Partners game's partners/<p>/<id>/DEVLOG.md
 let dsLog = null;
 
 async function dsOpenLog(name, pub = false) {
@@ -4466,7 +4837,7 @@ async function dsOpenLog(name, pub = false) {
 
   document.getElementById('ds-log-emoji').textContent = pub ? '🚀' : (p.emoji || dsAutoEmoji(name));
   document.getElementById('ds-log-title').textContent = (pub ? p.title : dsPrettyName(name)) + ' — Dev Log';
-  document.getElementById('ds-log-path').textContent = (pub ? 'partners\\' + dsPartner.id : '_dev') + '\\' + name + '\\DEVLOG.md' + (log ? '' : '  (will be created)');
+  document.getElementById('ds-log-path').textContent = (pub ? 'partners\\' + p.partner : '_dev') + '\\' + name + '\\DEVLOG.md' + (log ? '' : '  (will be created)');
   document.getElementById('ds-log-status').value = dsLog.status || '';
   document.getElementById('ds-log-notes').value = dsLog.notes || '';
   document.getElementById('ds-log-save-status').textContent = '';
@@ -4711,34 +5082,146 @@ async function dsAddDump() {
 }
 
 function dsSetTab(tab) {
-  dsTab = tab === 'ideas' || (tab === 'published' && dsPartner) ? tab : 'projects';
+  dsTab = ['ideas', 'onboarded', 'tools', 'published'].includes(tab) ? tab : 'projects';
   persistKey('gl_ds_tab', dsTab);
-  for (const t of ['projects', 'ideas', 'published']) {
+  const view = dsTab === 'onboarded' || dsTab === 'tools' ? 'projects' : dsTab;
+  for (const t of ['projects', 'onboarded', 'tools', 'ideas', 'published'])
     document.getElementById('ds-tab-' + t).classList.toggle('active', dsTab === t);
-    document.getElementById('ds-view-' + t).style.display = dsTab === t ? '' : 'none';
-    document.getElementById('ds-tools-' + t).style.display = dsTab === t ? '' : 'none';
+  for (const t of ['projects', 'ideas', 'published']) {
+    document.getElementById('ds-view-' + t).style.display = view === t ? '' : 'none';
+    document.getElementById('ds-tools-' + t).style.display = view === t ? '' : 'none';
   }
   document.getElementById('ds-search').placeholder =
-    { projects: 'Search projects…', ideas: 'Search notes…', published: 'Search games…' }[dsTab];
+    { projects: 'Search projects…', onboarded: 'Search games…', tools: 'Search tools…', ideas: 'Search notes…', published: 'Search games…' }[dsTab];
   dsCloseEmojiPop(); dsClosePlayPop();
   if (dsTab === 'ideas') dsLoadNotes();
-  if (dsTab === 'published' && dsPub === null) dsPubScan();
+  if (dsTab === 'published' && dsPub === null && dsOpen) dsPubScan();   // else toggleDevShelf scans
   renderDevShelf();
 }
 
-// ── Partner portal: Published tab ─────────────────────────────
+// ── Partner portal: My Games tab (id: published) ──────────────
 // One card per partners/<partner>/<gameId>/ folder. Build & play runs
 // partners/build.mjs for that game, reloads the library and launches it the
 // normal way (GameSDK, stats, achievements exactly as for players). Requests
 // become GitHub pull requests from main.js (partner-submit).
+//
+// On Nic's machine the same tab is 🤝 Partners: every partner's games plus the
+// pull requests waiting for him, and other people's _dev/ projects. All UI for
+// working with other developers goes here.
 function dsPubGame(id) {
   return ((dsPub && dsPub.games) || []).find(g => g.id === id) || null;
 }
 
 async function dsPubScan() {
-  try { dsPub = await api.partnerScan(); } catch { dsPub = null; }
-  if (!dsPub) dsPub = { games: [], error: 'Partner mode is off.' };
-  renderDevShelf();
+  let r = null;
+  try { r = await api.partnerScan(); } catch {}
+  dsPub = r || { partners: [], games: [], error: dsPartner ? 'Could not read your games.' : '' };
+  if (dsTab === 'published') renderDevShelf();
+}
+
+// Pull requests: { ok, requests }, null = still asking GitHub. Nic: the ones waiting for him.
+// Partner: where his newest request for each game stands (partnerPrStatus in main.js).
+let dsReqs = null;
+
+async function dsLoadRequests() {
+  let r = null;
+  try { r = await api.partnerRequests(); } catch {}
+  // A partner's last known badges stay up when GitHub can't be reached; the tab says so.
+  dsReqs = r && r.ok ? r : { ok: false, requests: (dsPartner && dsReqs && dsReqs.requests) || [] };
+  dsRequestsChanged();
+}
+
+function dsRequestsChanged() {
+  dsPubTabLabel();
+  dsBtnLabel();
+  if (dsTab === 'published') renderDevShelf();
+}
+
+// ── A partner's request badges ──
+function dsPrSeen() {
+  try { return JSON.parse(localStorage.getItem('gl_ds_pr_seen')) || {}; } catch { return {}; }
+}
+
+// → { text, attn } for a request, null when there is nothing to say.
+function dsPrBadge(r) {
+  const seen = dsPrSeen()[r.number] || 0;
+  if (['changes', 'checks', 'conflict'].includes(r.kind)) return { text: r.text, attn: true };
+  if (r.replyAt > seen) return { text: r.replyBy + ' replied', attn: true };
+  if (r.kind === 'done' || (r.kind === 'closed' && r.closedAt <= seen)) return null;
+  return { text: r.text, attn: false };
+}
+
+function dsPrBadgeHTML(g) {
+  // A request made by hand can have any branch name; its title still ends with the game's.
+  const r = ((dsReqs && dsReqs.requests) || []).find(r => r.game ? r.game === g.id : r.title.endsWith(' ' + g.title));
+  const b = r && dsPrBadge(r);
+  return b ? `<button class="ds-pub-badge ds-pr-badge${b.attn ? ' ds-pr-attn' : ''}" data-url="${escapeHtmlWN(r.url)}" data-pr="${r.number}" title="Open the pull request">${b.attn ? '⚠ ' : ''}${escapeHtmlWN(b.text)}</button>` : '';
+}
+
+const dsAttnCount = () => dsPartner ? ((dsReqs && dsReqs.requests) || []).filter(r => (dsPrBadge(r) || {}).attn).length : 0;
+const dsAttnHTML = () => { const n = dsAttnCount(); return n ? ` <span class="ds-tab-badge ds-attn-count" title="Needs attention">${n}</span>` : ''; };
+
+function dsBtnLabel() {
+  const btn = document.getElementById('devshelf-btn');
+  btn.innerHTML = dsOpen ? '🎮 Back to Arcade' : '🛠 Dev Shelf' + dsAttnHTML();
+  btn.classList.toggle('devshelf-btn-active', dsOpen);
+}
+
+function dsPubTabLabel() {
+  const n = (dsReqs && dsReqs.requests || []).length;
+  document.getElementById('ds-tab-published').innerHTML = dsPartner ? '🚀 My Games' + dsAttnHTML()
+    : '🤝 Partners' + (n ? ` <span class="ds-tab-badge" title="Waiting for your review">${n}</span>` : '');
+}
+
+// Another developer's _dev/ project (always false for a partner: on his machine they're his own).
+function dsIsOther(p) {
+  const g = p.gameId && allGames.find(x => x.id === p.gameId);
+  return !dsPartner && (!!p.partner || !!(g && g.party === 'third'));
+}
+
+function dsRequestHTML(r) {
+  const checks = { passed: '✓ Checks passed', running: '⏳ Checks running', none: 'Checks not run yet',
+    failed: '✕ Failed: ' + r.failed.join(', ') }[r.checks];
+  return `<div class="ds-req-row">
+    <span class="ds-req-name">📨 ${escapeHtmlWN(r.title.replace(/^\[[^\]]*\]\s*/, ''))}</span>
+    <span class="ds-req-when">${dsAgo(r.created)}</span>
+    <span class="ds-req-checks ds-req-${r.checks}">${escapeHtmlWN(checks)}</span>
+    <button class="ds-btn ds-btn-primary" data-url="${escapeHtmlWN(r.url)}">Review on GitHub</button>
+  </div>`;
+}
+
+function renderDsOthers() {
+  const esc = escapeHtmlWN;
+  const q = dsSearch.trim().toLowerCase();
+  const hit = (...names) => !q || names.some(n => String(n).toLowerCase().includes(q));
+  const games = dsPub.games.filter(g => hit(g.id, g.title));
+  const rest = (dsProjects || []).filter(p => dsIsOther(p) && hit(p.name, dsTitle(p)));
+  const devOf = p => (dsPub.partners.find(x => x.id === p.partner) || {}).name
+    || (allGames.find(g => g.id === p.gameId) || {}).developer || p.partner;
+  const shown = rest.filter(p => !p.hidden), hidden = rest.filter(p => p.hidden);
+  const names = [...new Set([...dsPub.partners.map(p => p.name), ...shown.map(devOf)])];
+
+  const html = names.map(name => {
+    const dev = dsPub.partners.find(p => p.name === name);
+    const cards = (dev ? games.filter(g => g.partner === dev.id).map(dsPubCardHTML).join('') : '')
+      + shown.filter(p => devOf(p) === name).map(dsCardHTML).join('');
+    const reqs = dev && dsReqs && dsReqs.ok ? dsReqs.requests.filter(r => r.partner === dev.id) : [];
+    if (q && !cards) return '';
+    const state = !dev || reqs.length ? '' : !dsReqs ? 'Checking GitHub…' : dsReqs.ok ? 'No requests waiting' : 'Couldn\'t reach GitHub';
+    return `<div class="ds-dev-head">
+        <span class="ds-dev-name">${esc(name)}</span>
+        ${dev && dev.github[0] ? `<button class="ds-pub-link" data-url="https://github.com/${esc(dev.github[0])}">GitHub</button>` : ''}
+        <span class="ds-dev-state">${state}</span>
+      </div>${reqs.map(dsRequestHTML).join('')}${cards}`;
+  }).join('') + (hidden.length
+    ? `<div class="section-label ds-hidden-label ds-dev-wide">🙈 Hidden</div>
+       <div class="ds-grid ds-grid-hidden ds-dev-wide">${hidden.map(dsCardHTML).join('')}</div>` : '');
+
+  const n = games.length + shown.length;
+  document.getElementById('ds-count').textContent = n + ' game' + (n === 1 ? '' : 's') + (hidden.length ? ' · ' + hidden.length + ' hidden' : '');
+  document.getElementById('ds-pub-head').textContent = '';
+  document.getElementById('ds-pub-grid').innerHTML = html
+    || `<div class="empty-state"><div class="big-icon">🤝</div><div>${q ? 'No games match "' + esc(dsSearch) + '"' : 'No other developers yet'}</div></div>`;
 }
 
 function dsPubCardHTML(g) {
@@ -4759,7 +5242,7 @@ function dsPubCardHTML(g) {
     g.uncommitted ? `${g.uncommitted} uncommitted file${g.uncommitted === 1 ? '' : 's'}` : '',
   ].filter(Boolean).join(' · ');
   const busy = !!dsPubBusy[g.id];
-  const note = g.external
+  const note = !dsPartner ? '' : g.external
     ? `<div class="ds-pub-explain">External release: not bundled with the app. Players download the build from a GitHub
          release, so you send a new build as a link + sha256 in <code>SUBMISSION.json</code>, not source.
          ${g.hasReadme ? '<button class="ds-pub-link" data-pact="readme">How it works (README)</button>' : ''}</div>`
@@ -4775,21 +5258,24 @@ function dsPubCardHTML(g) {
       <div class="ds-title-wrap">
         <div class="ds-title">${esc(g.title)}</div>
         <div class="ds-sub">
-          <span class="ds-pub-badge ${g.draft ? 'ds-pub-draft' : 'ds-pub-live'}">${g.draft ? '✎ Draft' : '✓ Published'}</span>
+          ${g.draft || dsPartner ? `<span class="ds-pub-badge ${g.draft ? 'ds-pub-draft' : 'ds-pub-live'}">${g.draft ? '✎ Draft' : '✓ Published'}</span>` : ''}
           ${g.external ? '<span class="ds-pub-badge ds-pub-ext">⬇ External release</span>' : ''}
+          ${dsPartner ? dsPrBadgeHTML(g) : ''}
         </div>
         <div class="ds-pub-meta"><code>${esc(g.id)}</code> · ${esc(meta)}</div>
       </div>
     </div>
     ${note}
-    <button class="ds-play ds-pub-play" data-pact="build" ${busy ? 'disabled' : ''} title="Run partners/build.mjs for this game, then launch it">
+    ${dsPartner ? `<button class="ds-play ds-pub-play" data-pact="build" ${busy ? 'disabled' : ''} title="Run partners/build.mjs for this game, then launch it">
       <span class="ds-play-glyph">${busy ? '⏳' : '▶'}</span>
       <span class="ds-pub-play-label">${busy ? 'Building…' : 'Build &amp; play'}</span>
-    </button>
+    </button>` : g.draft ? '' : `<button class="ds-play ds-pub-play" data-pact="play">
+      <span class="ds-play-glyph">▶</span><span class="ds-pub-play-label">Play</span>
+    </button>`}
     <button class="ds-log-strip" data-pact="log" title="Open the dev log">${logStatus}${logChips}</button>
     <div class="ds-pub-actions">
       <button class="ds-act" data-pact="folder">📂 Folder</button>
-      <button class="ds-act" data-pact="request">${g.draft ? '📨 Send onboarding request' : '📨 Request update'}</button>
+      ${dsPartner ? `<button class="ds-act" data-pact="request">${g.draft ? '📨 Send onboarding request' : '📨 Request update'}</button>` : ''}
     </div>
   </div>`;
 }
@@ -4800,17 +5286,18 @@ function renderDsPub() {
   const count = document.getElementById('ds-count');
   if (!grid) return;
   if (dsPub === null) {
-    grid.innerHTML = '<div class="empty-state"><div class="big-icon">🚀</div><div>Scanning your games…</div></div>';
+    grid.innerHTML = `<div class="empty-state"><div class="big-icon">${dsPartner ? '🚀' : '🤝'}</div><div>Scanning games…</div></div>`;
     count.textContent = '';
     return;
   }
+  if (!dsPartner) { renderDsOthers(); return; }
   const esc = escapeHtmlWN;
   const p = dsPub.partner || dsPartner || {};
   head.innerHTML = dsPub.error
     ? `<span class="ds-pub-error">⚠ ${esc(dsPub.error)}</span>`
     : `Partner <b>${esc(p.name || p.id)}</b> · your games in <code>partners/${esc(p.id)}/</code> · requests go to
        <code>${esc(p.upstream)}</code> from <code>${esc(p.github)}</code> · Build &amp; play rebuilds and launches · stats and
-       leaderboard posts stay on this machine`;
+       leaderboard posts stay on this machine${!dsReqs ? ' · Checking GitHub…' : dsReqs.ok ? '' : ' · <span class="ds-pub-error">⚠ Couldn\'t check GitHub</span>'}`;
   const q = dsSearch.trim().toLowerCase();
   const games = (dsPub.games || []).filter(g => !q || g.id.includes(q) || g.title.toLowerCase().includes(q));
   count.textContent = games.length + ' game' + (games.length === 1 ? '' : 's');
@@ -4850,12 +5337,23 @@ async function dsPubBuildPlay(id) {
 }
 
 function dsPubClick(e) {
+  const link = e.target.closest('[data-url]');
+  if (link) {
+    api.openExternal(link.dataset.url);
+    if (link.dataset.pr) {   // seen: his next visit only flags what came after this
+      const r = dsReqs.requests.find(r => r.number === +link.dataset.pr);
+      persistKey('gl_ds_pr_seen', JSON.stringify({ ...dsPrSeen(), [r.number]: Math.max(Date.now(), r.replyAt, r.closedAt) }));
+      dsRequestsChanged();
+    }
+    return;
+  }
   const card = e.target.closest('.ds-pub-card');
-  if (!card) return;
+  if (!card) { dsGridClick(e); return; }   // a _dev/ project card (Partners)
   const id = card.dataset.id;
   const act = (e.target.closest('[data-pact]') || {}).dataset;
   const what = act && act.pact;
   if (what === 'build') dsPubBuildPlay(id);
+  else if (what === 'play') launchGame(id);
   else if (what === 'log') dsOpenLog(id, true);
   else if (what === 'readme') api.partnerOpen(id, 'README.md').catch(() => {});
   else if (what === 'request') dsOpenRequest(id);
@@ -4933,6 +5431,7 @@ async function dsSendRequest() {
     send.textContent = r.url ? '🔗 Open on GitHub' : '✓ Sent';
     send.disabled = !r.url;
     dsPubScan();
+    dsLoadRequests();
     dsReloadLibrary();
   } else {
     st.textContent = (r && r.error) || 'Sending failed.';
@@ -4941,7 +5440,7 @@ async function dsSendRequest() {
   }
 }
 
-// ── Submit for onboarding (a _dev/ project card) ──
+// ── Submit for onboarding (toolbar button; the dialog picks the _dev/ project) ──
 let dsOnbName = null;
 let dsOnbCover = null;   // repo-relative path of the attached cover, or null
 
@@ -4961,17 +5460,29 @@ function dsOnbRender() {
     (title ? ` The game's title is "${title.replace(/"/g, "'")}".` : '');
 }
 
-function dsOpenOnboard(name) {
-  const p = dsProject(name);
-  if (!p || !dsPartner) return;
-  dsOnbName = name;
-  dsOnbCover = p.coverSubmitted || null;
-  document.getElementById('ds-onb-title').textContent = 'Submit for onboarding — ' + dsPrettyName(name);
-  document.getElementById('ds-onb-name').value = dsPrettyName(name);
-  document.getElementById('ds-onb-status').textContent = '';
-  dsOnbRender();
+function dsOpenOnboard() {
+  const games = (dsProjects || []).filter(p => !p.gameId && !p.tool && !p.hidden)
+    .sort((a, b) => b.lastActivity - a.lastActivity);
+  const pick = document.getElementById('ds-onb-pick');
+  pick.innerHTML = `<option value="" disabled>${games.length ? 'Choose a game…' : 'No games in the Workshop yet'}</option>`
+    + games.map(p => `<option value="${escapeHtmlWN(p.name)}">${escapeHtmlWN(dsPrettyName(p.name))}</option>`).join('');
+  pick.value = '';
+  dsOnbPick('');
   document.getElementById('ds-onb-modal').classList.add('open');
-  document.getElementById('ds-onb-name').focus();
+  pick.focus();
+}
+
+// Until a game is picked the rest of the form is off.
+function dsOnbPick(name) {
+  const p = dsProject(name);
+  dsOnbName = p ? name : null;
+  dsOnbCover = (p && p.coverSubmitted) || null;
+  for (const id of ['ds-onb-name', 'ds-onb-attach', 'ds-onb-copy']) document.getElementById(id).disabled = !p;
+  document.getElementById('ds-onb-name').value = p ? dsPrettyName(name) : '';
+  document.getElementById('ds-onb-status').textContent = '';
+  if (p) { dsOnbRender(); return; }
+  for (const id of ['ds-onb-sub', 'ds-onb-cover']) document.getElementById(id).textContent = '';
+  document.getElementById('ds-onb-prompt').value = '';
 }
 
 async function dsOnbAttach() {
@@ -5045,14 +5556,32 @@ async function initDevShelf() {
 
   // ── Tabs ──
   document.getElementById('ds-tab-projects').addEventListener('click', () => dsSetTab('projects'));
+  document.getElementById('ds-tab-onboarded').addEventListener('click', () => dsSetTab('onboarded'));
+  document.getElementById('ds-tab-tools').addEventListener('click', () => dsSetTab('tools'));
+  document.getElementById('ds-tools-list').addEventListener('click', (e) => {
+    const b = e.target.closest('.ds-tool');
+    if (!b) return;
+    dsPlay(e.currentTarget.dataset.name, b.dataset.rel);
+    document.getElementById('ds-tools-modal').classList.remove('open');
+  });
   document.getElementById('ds-tab-ideas').addEventListener('click', () => dsSetTab('ideas'));
 
-  // ── Partner portal (partner mode only) ──
+  // ── My Games (partner mode) / Partners (Nic) ──
+  dsPubTabLabel();
+  document.getElementById('ds-tab-published').addEventListener('click', () => dsSetTab('published'));
+  document.getElementById('ds-pub-refresh').addEventListener('click', () => {
+    dsPubScan();
+    if (!dsPartner) { dsReqs = null; dsScan(); }
+    dsLoadRequests();
+  });
+  document.getElementById('ds-pub-grid').addEventListener('click', dsPubClick);
   if (dsPartner) {
-    document.getElementById('ds-tab-published').style.display = '';
-    document.getElementById('ds-tab-published').addEventListener('click', () => dsSetTab('published'));
-    document.getElementById('ds-pub-refresh').addEventListener('click', dsPubScan);
-    document.getElementById('ds-pub-grid').addEventListener('click', dsPubClick);
+    dsLoadRequests();   // the count shows on the Dev Shelf button without opening it
+    setInterval(() => { if (!document.hidden) dsLoadRequests(); }, 5 * 60000);
+    const onb = document.getElementById('ds-onb-open');
+    onb.style.display = '';
+    onb.addEventListener('click', dsOpenOnboard);
+    document.getElementById('ds-onb-pick').addEventListener('change', e => dsOnbPick(e.target.value));
     document.getElementById('ds-req-send').addEventListener('click', dsSendRequest);
     document.getElementById('ds-onb-name').addEventListener('input', dsOnbRender);
     document.getElementById('ds-onb-attach').addEventListener('click', dsOnbAttach);
@@ -5118,6 +5647,7 @@ async function initDevShelf() {
   }, true);
 
   dsSetTab(dsTab);
+  return true;
 }
 
 init().catch(function(err) {

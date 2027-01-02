@@ -253,12 +253,99 @@
     border:2.5px solid var(--ink); box-shadow:0 3px 0 var(--ink);
     background:radial-gradient(circle at 35% 30%, #f1ff9a, var(--ball) 55%, var(--ballDk));}
 
+  /* ---- UI SCALE: cards, menu poster and toasts grow with the stage above its 1080p size
+     (--ui set in resize(); 1 at or below 1728×1080). The HUD scales in placeHud() instead. ---- */
+  .card, .mm-poster, .mm-rank, .mm-venue, #toast > *, #servehint > *{zoom:var(--ui,1);}
+
+  /* ---- gamepad: html.bl-padok = a pad is connected, html.bl-pad = the pad is the device in use ---- */
+  html.bl-pad .pf{outline:4px solid var(--clay); outline-offset:3px;}
+  html.bl-pad button.btn.pf{transform:translateY(-2px); box-shadow:0 8px 0 var(--ink); filter:brightness(1.05);}
+  html.bl-pad button.btn.ghost.pf{background:rgba(15,42,32,.08); box-shadow:none;}
+  html.bl-pad .tierbtn.pf, html.bl-pad .camp-item.pf{transform:translate(-2px,-2px); box-shadow:4px 6px 0 var(--ink);}
+  html.bl-pad #cv{cursor:none;}
+  .pdo, html.bl-pad .kbo{display:none;}
+  html.bl-pad .pdo{display:inline;}
+  html:not(.bl-padok) .padrow, html:not(.bl-padok) .ctl-row{display:none;}
+  #howto[data-ctl="pad"] .kbo-c, #howto:not([data-ctl="pad"]) .pdo-c{display:none;}
+  .ctl-row button.btn.ghost{min-width:0; font-size:13px; padding:7px 16px 6px;}
+  .ctl-row button.btn.ghost.on{background:var(--ink); color:var(--ball);}
+
   /* ---- exit game (launcher) ---- */
   #gl-exit-confirm{z-index:30;}
   #gl-exit-yes{background:var(--clay); color:#fff;}
 </style>
 </head>
 <body>
+<!-- SPLASH (generated: _dev/splash) -->
+<style>
+#splash { --s: clamp(7px, min(1vw, 1.7778vh), 40px); position: fixed; inset: 0; z-index: 2147483000; overflow: hidden; cursor: none; display: grid; place-items: center; transform: none; font: 400 var(--s)/1 system-ui, sans-serif; background: radial-gradient(circle at 50% 50%, #cf6b42, #87381d 80%); }
+#splash * { box-sizing: border-box; margin: 0; padding: 0; }
+#splash .sp-box { position: relative; font-size: calc(var(--s) * 1.5); }
+#splash .sp-box * { position: absolute; display: block; max-width: none; max-height: none; min-width: 0; overflow: visible; }
+#splash .sp-by { position: absolute; left: 0; right: 0; top: 66%; text-align: center; white-space: nowrap; font: 600 max(16px, calc(var(--s) * 1.35))/1.2 system-ui, sans-serif; }
+#splash.go { animation: sp-out .22s ease-in both; }
+@keyframes sp-out { to { opacity: 0; } }
+@keyframes sp-spin { to { transform: rotate(1turn); } }
+@keyframes sp-bob { 0%, 100% { transform: translateY(.3em); } 50% { transform: translateY(-.3em); } }
+@keyframes sp-blink { 50% { opacity: .15; } }
+#splash .sp-bl{transform-origin:50% 100%;animation:spk-bl .42s cubic-bezier(.15,.6,.4,1) infinite alternate}#splash .sp-sn{animation:sp-spin 1.300s linear infinite}#splash .sp-sw{animation:spk-sw .42s cubic-bezier(.15,.6,.4,1) infinite alternate}
+@keyframes spk-bl{0%{transform:scale(1.14,.84)}12%{transform:none}100%{transform:translateY(-3.800em)}}@keyframes spk-sw{to{transform:scaleX(.5);opacity:.4}}
+</style>
+<div id="splash" data-min="500" data-out="230" role="status" aria-label="Loading"><div class="sp-box" style="width:10em;height:8em"><i  style="left:0em;top:7em;width:10em;height:0.28em;background:#f6ead8;border-radius:.2em"></i><i class="sp-sw" style="left:3.7em;top:6.5em;width:2.6em;height:0.5em;background:rgba(60,15,0,.45);border-radius:50%"></i><i class="sp-bl" style="left:3.7em;top:4.1em;width:2.6em;height:2.6em;"><svg class="sp-sn" viewBox="0 0 26 26" style="left:0em;top:0em;width:2.6em;height:2.6em;"><circle cx="13" cy="13" r="12.5" fill="#d6f03c" /><path d="M5 3.500Q12 13 5 22.500M21 3.500Q14 13 21 22.500" fill="none" stroke="#fbffe0" stroke-width="1.800"/></svg></i></div></div>
+<script>
+// Loading screen core (same in every game; source: _dev/splash/core.js). The markup above is on screen from the first
+// paint and lifts by itself once the page has loaded and drawn a few frames (data-on="selector": also wait for that element;
+// data-manual: the game calls SPLASH.done()). CSS animations named sp-load* are progress: done() runs them quickly to their
+// end, adds .go (the fade), then removes everything after data-out ms. Any key, click or pad button skips the data-min
+// wait. While it is up no key, click or pad button reaches the game.
+window.SPLASH = (() => {
+  const el = document.getElementById('splash'), RUN = 200, eat = ['keydown', 'keyup', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend', 'wheel'];
+  let t0 = performance.now(), ready = false, skipped = false, going = false, loaded = false, n = 0, held = false, modal = null;
+  // Outside <body> (some games move everything in it into a scaled stage) and in the top layer (nothing draws above it).
+  const raise = () => { if (!el.showPopover) return; el.popover = 'manual'; if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); };
+  el.style.cssText += ';width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;padding:0';
+  document.documentElement.append(el);
+  raise();
+  requestAnimationFrame(() => { t0 = performance.now(); });
+  const pads = navigator.getGamepads ? navigator.getGamepads.bind(navigator) : () => [], pressed = () => [...pads()].some((p) => p && p.buttons.some((b) => b.pressed));
+  navigator.getGamepads = () => (SP.up || (held && (held = pressed())) ? [] : pads());   // a button held through the lift counts once let go
+  const hush = (e) => { e.stopImmediatePropagation(); if (e.type === 'keydown' || e.type === 'pointerdown') SP.skip(); };
+  const end = () => { if (!SP.up) return; held = pressed(); SP.up = false; for (const t of eat) removeEventListener(t, hush, true); el.remove(); };
+  const go = () => {
+    if (going || !ready) return;
+    const wait = skipped ? 0 : t0 + +el.dataset.min - performance.now();
+    if (wait > 0) return void setTimeout(go, wait);
+    going = true;
+    let run = 0;
+    for (const a of el.getAnimations({ subtree: true })) {
+      const left = /^sp-load/.test(a.animationName) ? a.effect.getComputedTiming().endTime - a.currentTime : 0;
+      if (left > RUN) { a.updatePlaybackRate(left / RUN); run = RUN; }
+    }
+    setTimeout(() => {
+      el.classList.add('go');
+      setTimeout(end, +el.dataset.out);
+    }, run);
+  };
+  const SP = { up: true, skip() { skipped = true; go(); }, done() { if (ready) return; ready = true; go(); }, end };
+  for (const t of eat) addEventListener(t, hush, { capture: true, passive: false });
+  if ('manual' in el.dataset) addEventListener('error', () => { if (!ready) end(); });   // a game that failed to start can't call done()
+  addEventListener('load', () => { loaded = true; });
+  addEventListener('DOMContentLoaded', () => setTimeout(() => { loaded = true; }, 2500));   // offline, a web font can hold 'load' back
+  requestAnimationFrame(function tick() {
+    if (!SP.up) return;
+    requestAnimationFrame(tick);
+    const m = document.querySelector('dialog:modal');   // a <dialog> the game opened meanwhile went on top: go back over it
+    if (m && m !== modal) { modal = m; raise(); }
+    if (!skipped && pressed()) SP.skip();
+    if ('manual' in el.dataset || !loaded) return;
+    if (el.dataset.on && performance.now() - t0 < 15000 && !document.querySelector(el.dataset.on)) return;
+    if (++n > 4) SP.done();
+  });
+  return SP;
+})();
+</script>
+<script>for (let i = 0; i < 4; i++) document.write('<scr' + 'ipt src="data:text/javascript,' + i + '"></scr' + 'ipt>');</script>
+<!-- /SPLASH -->
 <div id="stage">
   <canvas id="cv"></canvas>
 
@@ -287,21 +374,21 @@
       </div>
       <div class="logo-sub"><i></i>Arcade Tennis<i></i></div>
       <div class="mm-menu">
-        <div class="row"><button class="btn" id="b-campaign"><span>Campaign</span><small>Road to Grand Champion</small></button></div>
+        <div class="row"><button class="btn" id="b-campaign"><span>Campaign</span></button></div>
         <div class="row split"><button class="btn online" id="b-online">Online</button>
           <button class="btn alt" id="b-quick">Quick Match</button></div>
         <div class="row mini"><button class="btn ghost" id="b-settings">Settings</button>
           <button class="btn ghost" id="gl-exit-btn">Exit</button></div>
       </div>
     </div>
-    <div class="mm-venue" id="mm-venue"><span class="mv-k">Now showing</span><span id="mm-venue-name">Centre Court</span></div>
+    <div class="mm-venue" id="mm-venue"><span id="mm-venue-name">Centre Court</span></div>
   </div>
 
   <!-- CAMPAIGN: tournament select -->
   <div id="campaign" class="overlay hidden">
     <div class="card" style="width:min(540px,94vw)">
       <h2 class="t">Road to Champion</h2>
-      <div class="muted" style="margin-bottom:14px">Win a tournament to unlock the next. Win them all to be crowned Grand Champion.</div>
+      <div class="muted" style="margin-bottom:14px">Win a tournament to unlock the next.</div>
       <div id="camp-list" class="camp-list"></div>
       <div class="row" style="margin-top:18px"><button class="btn ghost" id="camp-back">Back</button></div>
     </div>
@@ -332,7 +419,6 @@
   <div id="diff" class="overlay hidden">
     <div class="card" style="width:min(540px,94vw)">
       <h2 class="t">Choose your opponent</h2>
-      <div class="muted" style="margin-bottom:12px">Each rank plays at its own venue — hover to preview the court.</div>
       <div class="tier" id="tierlist"></div>
       <div class="row" style="margin-top:18px"><button class="btn ghost" id="d-back">Back</button></div>
     </div>
@@ -346,14 +432,18 @@
         You stand at the <b>baseline</b>, viewed from behind. Your <b>hitbox</b> is the glowing
         bar in front of you — it works just like a Pong paddle.
         <ul style="margin-top:10px">
-          <li><span class="chalk">MOUSE</span> slides you along the baseline.</li>
+          <li class="kbo-c"><span class="chalk">MOUSE</span> slides you along the baseline.</li>
+          <li class="pdo-c"><span class="chalk">LEFT STICK</span> or <span class="chalk">D-PAD</span> slides you along the baseline.</li>
           <li>As the ball nears you <b>swing automatically</b>. Bar covers the ball → you connect; miss it → you <b>whiff</b> the point.</li>
           <li><b>Where</b> it meets your bar sets the angle — centre goes straight, the edges go cross-court.</li>
           <li>Every exchange is <b>faster</b> than the last. Long rallies get the crowd on its feet.</li>
-          <li>Serving: aim with the mouse, then <span class="chalk">CLICK</span> or <span class="chalk">SPACE</span>.</li>
+          <li class="kbo-c">Serving: aim with the mouse, then <span class="chalk">CLICK</span> or <span class="chalk">SPACE</span>.</li>
+          <li class="pdo-c">Serving: aim with the stick, then <span class="chalk">A</span>. <span class="chalk">MENU</span> pauses.</li>
         </ul>
       </div>
       <div class="row" style="margin-top:18px"><button class="btn" id="h-back">Got it</button></div>
+      <div class="row ctl-row"><button class="btn ghost" id="ctl-kb">Keyboard &amp; mouse</button>
+        <button class="btn ghost" id="ctl-pad">Controller</button></div>
     </div>
   </div>
 
@@ -362,10 +452,7 @@
     <div class="card">
       <h2 class="t">Online Match</h2>
       <div class="big" style="font-size:38px">Launcher only</div>
-      <div class="muted" style="margin:8px auto 4px; max-width:360px">
-        Online multiplayer (browse &amp; host rooms, real-time play) runs through the
-        launcher. Open Baseline from the launcher to host or join a match.
-      </div>
+      <div class="muted" style="margin:8px auto 4px; max-width:360px">Open Baseline from the launcher to play online.</div>
       <div class="row" style="margin-top:18px"><button class="btn" id="o-back">Back</button></div>
     </div>
   </div>
@@ -374,6 +461,7 @@
   <div id="pause" class="overlay hidden">
     <div class="card" style="width:min(420px,92vw)">
       <h2 class="t">Time Out</h2>
+      <div class="muted" style="margin:-2px 0 6px"><span class="kbo">Esc</span><span class="pdo">B</span> to resume</div>
       <div class="row"><button class="btn" id="p-resume" style="min-width:240px">Resume</button></div>
       <div class="row"><button class="btn alt" id="p-restart" style="min-width:240px">Restart Match</button></div>
       <div class="row" id="p-save-row"><button class="btn alt" id="p-save" style="min-width:240px">Save &amp; Exit</button></div>
@@ -394,6 +482,10 @@
       <div class="setrow">
         <div class="sv"><span>Mouse sensitivity</span><span id="set-sens-v">1.00×</span></div>
         <input type="range" id="set-sens" min="5" max="200" value="100">
+      </div>
+      <div class="setrow padrow">
+        <div class="sv"><span>Stick speed</span><span id="set-stick-v">1.00×</span></div>
+        <input type="range" id="set-stick" min="40" max="200" value="100">
       </div>
       <div class="row" style="margin-top:20px"><button class="btn ghost" id="set-howto">How to Play</button>
         <button class="btn" id="set-back">Done</button></div>
@@ -465,8 +557,11 @@ function resize(){
   const st = document.getElementById('stage').style;
   st.left = Math.round((maxW - W)/2) + 'px'; st.top = Math.round((maxH - H)/2) + 'px';
   st.width = W + 'px'; st.height = H + 'px';
+  UI = Math.round(Math.max(1, Math.min(2, W/1728, H/1080))*100)/100;   // 1080p stage = 1728×1080
+  document.documentElement.style.setProperty('--ui', UI);
   placeHud();
 }
+let UI = 1;
 /* anchor the scoreboard to the court (canvas), so it stays put as the window resizes. The bug is
    fixed-px (×1.45) but the centred jumbotron (US Open / Paris, from x=0.4W) scales with W, so on
    smaller windows the bug slides left, then shrinks, to stay clear of it. Re-run whenever the
@@ -475,7 +570,7 @@ function placeHud(){
   const hudEl = document.getElementById('hud'), b = document.getElementById('board');
   if(!hudEl || !b) return;
   const bw = b.offsetWidth, room = W*0.4 - 20, x0 = W*0.03;   // bw is 0 while the HUD is hidden
-  const sc = bw ? Math.min(1.45, (room - x0)/bw) : 1.45;
+  const sc = bw ? Math.min(1.45*UI, (room - x0)/bw) : 1.45*UI;
   const x = bw ? Math.max(x0, Math.min(W*HUD_FX, room - bw*sc)) : W*HUD_FX;
   hudEl.style.transform = 'scale('+sc.toFixed(3)+')';
   hudEl.style.left = Math.round(x) + 'px';
@@ -562,6 +657,102 @@ document.addEventListener('pointerlockchange', ()=>{
   if(isLocked()) lockSettleAt = performance.now() + 140;   // eat the grant-time spike
   else if(PAUSABLE.includes(game.state)) doPause();
 });
+
+/* ---------- gamepad (standard mapping), polled on its own rAF so menus work in every state ----------
+   Play: left stick / D-pad slide along the baseline (drives the same mouse.cx the mouse does, so online
+   streams it unchanged), A = serve / continue (onAction), Menu = pause.
+   Screens: D-pad / left stick move a highlight (ranges: left/right set them), A presses it, B = back,
+   Menu = resume when paused. A button held across a screen change, and a direction held when a screen
+   opens, do nothing until released. */
+let stickSpeed = 1;                             // Settings > Stick speed (shown only with a pad)
+const Pad = (()=>{
+  const DZ=0.18, SPEED=3.0, REP0=380, REP=140;
+  const root=document.documentElement;
+  const BACK={campaign:'camp-back', campresult:'cr-back', diff:'d-back', howto:'h-back', online:'o-back', pause:'p-resume',
+    settings:'set-back', rules:'rules-back', confirm:'confirm-no', result:'r-menu', 'gl-exit-confirm':'gl-exit-no', 'lsdk-overlay':'lsdk-cancel-btn'};
+  let prev=[], stale=new Set(), surf, cur=null, needNeutral=false, dirHeld=null, dirT=0, lastT=performance.now(), lastUse=-1e9, lastShake=0, has=false;
+  function getPad(){ let best=null; for(const p of (navigator.getGamepads ? navigator.getGamepads() : [])) if(p && p.connected && (!best || p.timestamp>best.timestamp)) best=p; return best; }
+  function surface(){
+    const ls=document.getElementById('lsdk-overlay'); if(ls && ls.getClientRects().length) return ls;   // online lobby
+    const xo=document.getElementById('gl-exit-confirm'); if(xo && !xo.classList.contains('hidden')) return xo;
+    for(const k in screens) if(!screens[k].classList.contains('hidden')) return screens[k];
+    return null;
+  }
+  const items=s=>[...s.querySelectorAll('button, input[type=range], .tierbtn, .camp-item, [onclick]')]
+    .filter(el=>!el.disabled && !el.classList.contains('locked') && el.getClientRects().length);
+  function setCur(el){
+    if(cur){ cur.classList.remove('pf'); if(cur.onmouseleave) cur.onmouseleave(); }
+    cur=el; if(!el) return;
+    el.classList.add('pf');
+    if(root.classList.contains('bl-pad')){ if(el.onmouseenter) el.onmouseenter(); el.scrollIntoView({block:'nearest'}); }
+  }
+  function move(dx,dy){
+    const list=items(surf); if(!list.length) return;
+    if(!cur || !list.includes(cur)) return setCur(list[0]);
+    if(cur.type==='range' && dx){ cur.value=+cur.value+dx*5; cur.dispatchEvent(new Event('input')); return; }
+    const a=cur.getBoundingClientRect(), ax=a.left+a.width/2, ay=a.top+a.height/2;
+    let best=null, bs=1e9;
+    for(const el of list){
+      if(el===cur) continue;
+      const r=el.getBoundingClientRect(), vx=r.left+r.width/2-ax, vy=r.top+r.height/2-ay;
+      const along=vx*dx+vy*dy; if(along<=4) continue;
+      const s=along+Math.abs(vx*dy-vy*dx)*2; if(s<bs){ bs=s; best=el; }
+    }
+    if(best) setCur(best);
+  }
+  function back(s){
+    const id = s.id==='bracket' ? (bracket && bracket.reviewing ? 'bracket-play' : 'bracket-save') : BACK[s.id];
+    const el=id && document.getElementById(id); if(el && el.getClientRects().length) el.click();
+  }
+  function rumble(p, mag){
+    if(performance.now()-lastUse>15000 || !p.vibrationActuator) return;
+    try{ const r=p.vibrationActuator.playEffect('dual-rumble', {duration:90, strongMagnitude:mag*0.6, weakMagnitude:mag}); if(r&&r.catch) r.catch(()=>{}); }catch(e){}
+  }
+  function poll(){
+    requestAnimationFrame(poll);
+    const now=performance.now(), dt=Math.min(0.05, Math.max(0, (now-lastT)/1000)); lastT=now;
+    const p=getPad();
+    if(!!p!==has){ has=!!p; root.classList.toggle('bl-padok', has); if(!has){ root.classList.remove('bl-pad'); setCtl('kb'); }
+      else if(!howtoEl.classList.contains('hidden')) setCtl('pad'); }
+    if(!p){ prev=[]; return; }
+    const b=p.buttons.map(x=>!!(x && x.pressed));
+    if(!prev.length) b.forEach((v,i)=>{ if(v) stale.add(i); });   // the press that woke the pad does nothing
+    const ax=p.axes[0]||0, ay=p.axes[1]||0, mag=Math.hypot(ax,ay);
+    if(b.some(Boolean) || mag>0.5){ lastUse=now; root.classList.add('bl-pad'); }
+    const s=surface();
+    if(s!==surf){ surf=s; b.forEach((v,i)=>{ if(v) stale.add(i); }); needNeutral=true; dirHeld=null; setCur(null); if(s) setCur(items(s)[0]||null); }
+    for(const i of [...stale]) if(!b[i]) stale.delete(i);
+    const pv=prev; prev=b;
+    const down=i=>b[i] && !pv[i] && !stale.has(i);
+    let ux=(b[15]?1:0)-(b[14]?1:0), uy=(b[13]?1:0)-(b[12]?1:0);
+    if(s){
+      if(!ux && !uy && mag>0.5){ if(Math.abs(ax)>Math.abs(ay)) ux=Math.sign(ax); else uy=Math.sign(ay); }
+      if(needNeutral){ if(!ux && !uy) needNeutral=false; }
+      else if(!ux && !uy) dirHeld=null;
+      else { const d=ux+','+uy; if(d!==dirHeld){ dirHeld=d; dirT=now+REP0; move(ux,uy); } else if(now>=dirT){ dirT=now+REP; move(ux,uy); } }
+      if(down(0) && cur && items(s).includes(cur)) cur.click();
+      if(down(1)) back(s);
+      if(down(9)){ if(game.state==='paused') resume(); else back(s); }
+    } else {
+      let v=ux;
+      if(!v && mag>DZ) v=(ax/mag)*Math.pow((mag-DZ)/(1-DZ), 1.5);   // radial deadzone, softened response
+      if(v) snapMouseTo(mouse.cx + v*SPEED*stickSpeed*dt);
+      if(down(0)) onAction();
+      if(down(9)) doPause();
+      if(shake>lastShake+0.5) rumble(p, Math.min(1, shake/10));
+    }
+    lastShake=shake;
+  }
+  requestAnimationFrame(poll);
+  let mx=null, my=null;
+  addEventListener('mousemove', e=>{
+    const moved = Math.abs(e.movementX||0)+Math.abs(e.movementY||0)>2 || (mx!==null && Math.abs(e.clientX-mx)+Math.abs(e.clientY-my)>2);
+    mx=e.clientX; my=e.clientY; if(moved) root.classList.remove('bl-pad');
+  }, true);
+  addEventListener('keydown', ()=> root.classList.remove('bl-pad'), true);
+  addEventListener('gamepadconnected', ()=> lastT=performance.now());
+  return { connected:()=>has };
+})();
 
 /* ---------- utils ---------- */
 function clamp(v,a,b){ return v<a?a:v>b?b:v; }
@@ -2868,7 +3059,7 @@ function setRally(n){
 const servehint=document.getElementById('servehint');
 function showServeHint(){
   servehint.classList.remove('hidden');
-  if(game.server===0) servehint.innerHTML='<span class="sh">Your serve — aim with the mouse, <span class="key">CLICK</span> or <span class="key">SPACE</span> <span class="blink">▸</span></span>';
+  if(game.server===0) servehint.innerHTML='<span class="sh">Your serve — <span class="kbo">aim with the mouse, <span class="key">CLICK</span> or <span class="key">SPACE</span></span><span class="pdo">aim with the stick, <span class="key">A</span></span> <span class="blink">▸</span></span>';
   else servehint.innerHTML='<span class="sh"><span class="blink">'+curOpp().name+' to serve…</span></span>';
 }
 function hideServeHint(){ servehint.classList.add('hidden'); }
@@ -3302,7 +3493,6 @@ function bind(id,fn){ const el=document.getElementById(id); if(el) el.onclick=()
 bind('b-campaign', ()=> openCampaign());
 bind('b-quick', ()=> show('diff'));
 bind('b-online', ()=> startOnline());
-bind('set-howto', ()=> show('howto'));
 bind('camp-back', ()=> show('menu'));
 bind('bracket-play', ()=>{ if(bracket && bracket.reviewing) finishTournamentReview(); else playTournamentMatch(); });
 bind('bracket-back', ()=> askConfirm('Forfeit the tournament?', 'You’ll lose this run.', ()=>{ clearRun(); openCampaign(); }));
@@ -3332,7 +3522,16 @@ bind('set-back', ()=> show(settingsReturn));
   const sen=document.getElementById('set-sens'), senv=document.getElementById('set-sens-v');
   if(vol&&volv){ const apply=()=>{ const p=+vol.value; volv.textContent=p+'%'; Sound.volume(p/100*0.8); }; vol.addEventListener('input',apply); apply(); }
   if(sen&&senv){ const apply=()=>{ sensitivity=(+sen.value)/100; senv.textContent=sensitivity.toFixed(2)+'×'; }; sen.addEventListener('input',apply); apply(); }
+  const stk=document.getElementById('set-stick'), stkv=document.getElementById('set-stick-v');
+  if(stk&&stkv){ const apply=()=>{ stickSpeed=(+stk.value)/100; stkv.textContent=stickSpeed.toFixed(2)+'×'; }; stk.addEventListener('input',apply); apply(); }
 })();
+/* How to Play is the controls page: with a pad connected it opens on the controller list, toggle at the bottom */
+const howtoEl=document.getElementById('howto');
+function setCtl(c){ howtoEl.dataset.ctl=c; document.getElementById('ctl-kb').classList.toggle('on', c==='kb'); document.getElementById('ctl-pad').classList.toggle('on', c==='pad'); }
+bind('set-howto', ()=>{ setCtl(Pad.connected() ? 'pad' : 'kb'); show('howto'); });
+bind('ctl-kb', ()=> setCtl('kb'));
+bind('ctl-pad', ()=> setCtl('pad'));
+setCtl('kb');
 
 /* ---------- go ---------- */
 Crowd.setup();

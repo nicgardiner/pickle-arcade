@@ -267,6 +267,77 @@ input[type=range]{width:170px;accent-color:#4de3ff}
 </script>
 </head>
 <body>
+<!-- SPLASH (generated: _dev/splash) -->
+<style>
+#splash { --s: clamp(7px, min(1vw, 1.7778vh), 40px); position: fixed; inset: 0; z-index: 2147483000; overflow: hidden; cursor: none; display: grid; place-items: center; transform: none; font: 400 var(--s)/1 system-ui, sans-serif; background: radial-gradient(circle at 50% 50%, #16264d, #03050c 80%); }
+#splash * { box-sizing: border-box; margin: 0; padding: 0; }
+#splash .sp-box { position: relative; font-size: calc(var(--s) * 1.5); }
+#splash .sp-box * { position: absolute; display: block; max-width: none; max-height: none; min-width: 0; overflow: visible; }
+#splash .sp-by { position: absolute; left: 0; right: 0; top: 66%; text-align: center; white-space: nowrap; font: 600 max(16px, calc(var(--s) * 1.35))/1.2 system-ui, sans-serif; }
+#splash.go { animation: sp-out .22s ease-in both; }
+@keyframes sp-out { to { opacity: 0; } }
+@keyframes sp-spin { to { transform: rotate(1turn); } }
+@keyframes sp-bob { 0%, 100% { transform: translateY(.3em); } 50% { transform: translateY(-.3em); } }
+@keyframes sp-blink { 50% { opacity: .15; } }
+#splash .sp-sa{animation:sp-spin 6s linear infinite}#splash .sp-lt{animation:sp-blink 1.200s ease-in-out infinite}
+
+#splash .sp-by { font-family:'Bahnschrift','Segoe UI',sans-serif;letter-spacing:.16em;text-transform:uppercase;color:#dbe7ff }
+</style>
+<div id="splash" data-min="1000" data-out="230" role="status" aria-label="Loading"><div class="sp-box" style="width:9em;height:9em"><svg class="sp-sa" viewBox="0 0 90 90" style="left:0em;top:0em;width:9em;height:9em;"><path d="M45 10V80M10 45H80" fill="none" stroke="#8fa3c7" stroke-width="3"/><circle cx="45" cy="45" r="25" fill="none" stroke="#c9d6ee" stroke-width="4"/><rect x="36" y="3" width="18" height="10" fill="#3f7fe0" stroke="#a9c8ff" stroke-width="1.200"/><rect x="77" y="36" width="10" height="18" fill="#3f7fe0" stroke="#a9c8ff" stroke-width="1.200"/><rect x="36" y="77" width="18" height="10" fill="#3f7fe0" stroke="#a9c8ff" stroke-width="1.200"/><rect x="3" y="36" width="10" height="18" fill="#3f7fe0" stroke="#a9c8ff" stroke-width="1.200"/><path d="M45.0 34.0L54.5 39.5L54.5 50.5L45.0 56.0L35.5 50.5L35.5 39.5Z" fill="#ffb347" stroke="#fff0d0" stroke-width="2"/></svg><i class="sp-lt" style="left:4.25em;top:4.25em;width:0.5em;height:0.5em;background:#fff;border-radius:50%;box-shadow:0 0 1em #fff"></i></div><p class="sp-by">Built by Jertal</p></div>
+<script>
+// Loading screen core (same in every game; source: _dev/splash/core.js). The markup above is on screen from the first
+// paint and lifts by itself once the page has loaded and drawn a few frames (data-on="selector": also wait for that element;
+// data-manual: the game calls SPLASH.done()). CSS animations named sp-load* are progress: done() runs them quickly to their
+// end, adds .go (the fade), then removes everything after data-out ms. Any key, click or pad button skips the data-min
+// wait. While it is up no key, click or pad button reaches the game.
+window.SPLASH = (() => {
+  const el = document.getElementById('splash'), RUN = 200, eat = ['keydown', 'keyup', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend', 'wheel'];
+  let t0 = performance.now(), ready = false, skipped = false, going = false, loaded = false, n = 0, held = false, modal = null;
+  // Outside <body> (some games move everything in it into a scaled stage) and in the top layer (nothing draws above it).
+  const raise = () => { if (!el.showPopover) return; el.popover = 'manual'; if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); };
+  el.style.cssText += ';width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;padding:0';
+  document.documentElement.append(el);
+  raise();
+  requestAnimationFrame(() => { t0 = performance.now(); });
+  const pads = navigator.getGamepads ? navigator.getGamepads.bind(navigator) : () => [], pressed = () => [...pads()].some((p) => p && p.buttons.some((b) => b.pressed));
+  navigator.getGamepads = () => (SP.up || (held && (held = pressed())) ? [] : pads());   // a button held through the lift counts once let go
+  const hush = (e) => { e.stopImmediatePropagation(); if (e.type === 'keydown' || e.type === 'pointerdown') SP.skip(); };
+  const end = () => { if (!SP.up) return; held = pressed(); SP.up = false; for (const t of eat) removeEventListener(t, hush, true); el.remove(); };
+  const go = () => {
+    if (going || !ready) return;
+    const wait = skipped ? 0 : t0 + +el.dataset.min - performance.now();
+    if (wait > 0) return void setTimeout(go, wait);
+    going = true;
+    let run = 0;
+    for (const a of el.getAnimations({ subtree: true })) {
+      const left = /^sp-load/.test(a.animationName) ? a.effect.getComputedTiming().endTime - a.currentTime : 0;
+      if (left > RUN) { a.updatePlaybackRate(left / RUN); run = RUN; }
+    }
+    setTimeout(() => {
+      el.classList.add('go');
+      setTimeout(end, +el.dataset.out);
+    }, run);
+  };
+  const SP = { up: true, skip() { skipped = true; go(); }, done() { if (ready) return; ready = true; go(); }, end };
+  for (const t of eat) addEventListener(t, hush, { capture: true, passive: false });
+  if ('manual' in el.dataset) addEventListener('error', () => { if (!ready) end(); });   // a game that failed to start can't call done()
+  addEventListener('load', () => { loaded = true; });
+  addEventListener('DOMContentLoaded', () => setTimeout(() => { loaded = true; }, 2500));   // offline, a web font can hold 'load' back
+  requestAnimationFrame(function tick() {
+    if (!SP.up) return;
+    requestAnimationFrame(tick);
+    const m = document.querySelector('dialog:modal');   // a <dialog> the game opened meanwhile went on top: go back over it
+    if (m && m !== modal) { modal = m; raise(); }
+    if (!skipped && pressed()) SP.skip();
+    if ('manual' in el.dataset || !loaded) return;
+    if (el.dataset.on && performance.now() - t0 < 15000 && !document.querySelector(el.dataset.on)) return;
+    if (++n > 4) SP.done();
+  });
+  return SP;
+})();
+</script>
+<script>for (let i = 0; i < 4; i++) document.write('<scr' + 'ipt src="data:text/javascript,' + i + '"></scr' + 'ipt>');</script>
+<!-- /SPLASH -->
 <div id="fade"></div>
 <div id="stage"></div>
 <div id="labels"></div>

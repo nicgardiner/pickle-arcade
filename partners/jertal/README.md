@@ -22,6 +22,7 @@ the rulebook for the folder itself.
 partners/jertal/<gameId>/
   source/              your build, exactly as you ship it — no Pickle code in here
   patch.mjs            the Pickle integration layer: turns source/ into the root game file
+  splash.html          the loading screen (small icon + your name); the build puts it after <body>
   entry.json           the game's games.json entry, exactly as it appears there
   covers/              cover files, copied verbatim to root covers/
   DEVLOG.md            the game's running log (read first, update last)
@@ -238,5 +239,8 @@ the repo; this section replaces it for partner work.
    ```
 7. **Onboarding a new game** follows `partners/onboarder/SKILL.md`, and stops at
    `ONBOARDING-PREVIEW.md` for Jeremy's review.
-8. **No `npm install --save`** of anything: the app's runtime dependencies are fixed and `npm test`
+8. **A new project or tool page in `_dev/` gets its Dev Shelf shortcut in the same change** (partners/README.md, "Tools on the Dev Shelf"):
+   `node partners/open-shortcut.mjs <project> "Play"|"<Tool Name>" <page.html>`. A project that is a
+   tool, not a game, also gets `"<project>": { "tool": true }` in `_dev/devshelf.json`.
+9. **No `npm install --save`** of anything: the app's runtime dependencies are fixed and `npm test`
    fails on a new one. Inline small libraries into the game instead.

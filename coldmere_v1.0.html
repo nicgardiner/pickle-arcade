@@ -122,6 +122,21 @@ canvas{display:block;image-rendering:pixelated;cursor:none}
   border:1px solid rgba(140,110,60,0.5);color:rgba(200,178,128,0.9);font-family:Georgia,serif;
   font-size:clamp(16px,2.2vmin,22px);cursor:pointer;letter-spacing:1px;}
 .cm-close:hover{background:rgba(80,58,20,0.9);color:rgba(220,200,150,1);}
+/* GAMEPAD (2026-12-18). html.cm-padconn = a pad is connected (shows the pad-only
+   settings rows and the How to Play toggle); html.cm-pad = the pad was the last
+   thing used (hides the cursor, rings the control the pad is on). */
+.cm-overlay .setting-row.pad-conn-only,.cm-overlay .htp-toggle{display:none;}
+html.cm-padconn .cm-overlay .setting-row.pad-conn-only{display:flex;}
+html.cm-padconn .cm-overlay .htp-toggle{display:flex;}
+/* the toggle shares the foot row with Close, so How to Play grows no taller */
+.htp-foot{display:flex;align-items:center;justify-content:center;gap:clamp(12px,1.8vmin,20px);
+  margin-top:clamp(20px,3vmin,32px);}
+.htp-foot .cm-close{margin:0;}
+.htp-foot .htp-toggle{flex:0 1 26em;}
+#overlay-htp{scrollbar-width:none;}   /* a few px over on short windows: no bar for that */
+html.cm-pad,html.cm-pad *{cursor:none !important;}
+html.cm-pad .pad-focus{outline:2px solid rgba(255,220,120,0.9);outline-offset:3px;}
+html.cm-pad .cm-close.pad-focus{background:rgba(80,58,20,0.9);color:rgba(220,200,150,1);}
 
 /* Exit Game (launcher) — the corner button is gone; the confirm dialog it used
    to open is now reached only from the title menu's own Exit Game entry. */
@@ -200,6 +215,76 @@ html.crt-on:not(.crt-warp) canvas#c{clip-path:url(#crt-curve);
 </style>
 </head>
 <body>
+<!-- SPLASH (generated: _dev/splash) -->
+<style>
+#splash { --s: clamp(7px, min(1vw, 1.7778vh), 40px); position: fixed; inset: 0; z-index: 2147483000; overflow: hidden; cursor: none; display: grid; place-items: center; transform: none; font: 400 var(--s)/1 system-ui, sans-serif; background: radial-gradient(circle at 50% 50%, #2a1c0c, #000000 80%); }
+#splash * { box-sizing: border-box; margin: 0; padding: 0; }
+#splash .sp-box { position: relative; font-size: calc(var(--s) * 1.5); }
+#splash .sp-box * { position: absolute; display: block; max-width: none; max-height: none; min-width: 0; overflow: visible; }
+#splash .sp-by { position: absolute; left: 0; right: 0; top: 66%; text-align: center; white-space: nowrap; font: 600 max(16px, calc(var(--s) * 1.35))/1.2 system-ui, sans-serif; }
+#splash.go { animation: sp-out .22s ease-in both; }
+@keyframes sp-out { to { opacity: 0; } }
+@keyframes sp-spin { to { transform: rotate(1turn); } }
+@keyframes sp-bob { 0%, 100% { transform: translateY(.3em); } 50% { transform: translateY(-.3em); } }
+@keyframes sp-blink { 50% { opacity: .15; } }
+#splash .sp-fm{transform-origin:50% 96%;animation:spk-fm .5s ease-in-out infinite alternate}#splash .sp-gw{animation:spk-gw .5s ease-in-out infinite alternate}
+@keyframes spk-fm{0%{transform:skewX(-5deg)}40%{transform:skewX(3deg) scaleY(1.08)}100%{transform:skewX(7deg) scaleY(.93)}}@keyframes spk-gw{to{opacity:.75}}
+</style>
+<div id="splash" data-min="0" data-out="230" role="status" aria-label="Loading"><div class="sp-box" style="width:8em;height:9em"><i class="sp-gw" style="left:0em;top:-0.6em;width:8em;height:8em;background:radial-gradient(circle,rgba(255,180,70,.4),rgba(255,160,50,0) 65%)"></i><svg  viewBox="0 0 22 44" style="left:2.9em;top:4.2em;width:2.2em;height:4.4em;"><path d="M2 5Q11 1 20 5V44H2Z" fill="#d9cba4" /><path d="M2 5Q5 7 5 16Q8 18 8 9Q14 7 20 5V44H16V14Z" fill="#c2b186" /><path d="M11 5V0" fill="none" stroke="#33261a" stroke-width="1.6"/></svg><svg class="sp-fm" viewBox="0 0 16 32" style="left:3.2em;top:1.2em;width:1.6em;height:3.2em;"><path d="M8 0Q17 18 13 27Q8 34 3 27Q-1 18 8 0Z" fill="#ffa62b" /><path d="M8 12Q13 22 10.500 27Q8 31 5.500 27Q3 22 8 12Z" fill="#fff1b8" /></svg></div></div>
+<script>
+// Loading screen core (same in every game; source: _dev/splash/core.js). The markup above is on screen from the first
+// paint and lifts by itself once the page has loaded and drawn a few frames (data-on="selector": also wait for that element;
+// data-manual: the game calls SPLASH.done()). CSS animations named sp-load* are progress: done() runs them quickly to their
+// end, adds .go (the fade), then removes everything after data-out ms. Any key, click or pad button skips the data-min
+// wait. While it is up no key, click or pad button reaches the game.
+window.SPLASH = (() => {
+  const el = document.getElementById('splash'), RUN = 200, eat = ['keydown', 'keyup', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend', 'wheel'];
+  let t0 = performance.now(), ready = false, skipped = false, going = false, loaded = false, n = 0, held = false, modal = null;
+  // Outside <body> (some games move everything in it into a scaled stage) and in the top layer (nothing draws above it).
+  const raise = () => { if (!el.showPopover) return; el.popover = 'manual'; if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); };
+  el.style.cssText += ';width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;padding:0';
+  document.documentElement.append(el);
+  raise();
+  requestAnimationFrame(() => { t0 = performance.now(); });
+  const pads = navigator.getGamepads ? navigator.getGamepads.bind(navigator) : () => [], pressed = () => [...pads()].some((p) => p && p.buttons.some((b) => b.pressed));
+  navigator.getGamepads = () => (SP.up || (held && (held = pressed())) ? [] : pads());   // a button held through the lift counts once let go
+  const hush = (e) => { e.stopImmediatePropagation(); if (e.type === 'keydown' || e.type === 'pointerdown') SP.skip(); };
+  const end = () => { if (!SP.up) return; held = pressed(); SP.up = false; for (const t of eat) removeEventListener(t, hush, true); el.remove(); };
+  const go = () => {
+    if (going || !ready) return;
+    const wait = skipped ? 0 : t0 + +el.dataset.min - performance.now();
+    if (wait > 0) return void setTimeout(go, wait);
+    going = true;
+    let run = 0;
+    for (const a of el.getAnimations({ subtree: true })) {
+      const left = /^sp-load/.test(a.animationName) ? a.effect.getComputedTiming().endTime - a.currentTime : 0;
+      if (left > RUN) { a.updatePlaybackRate(left / RUN); run = RUN; }
+    }
+    setTimeout(() => {
+      el.classList.add('go');
+      setTimeout(end, +el.dataset.out);
+    }, run);
+  };
+  const SP = { up: true, skip() { skipped = true; go(); }, done() { if (ready) return; ready = true; go(); }, end };
+  for (const t of eat) addEventListener(t, hush, { capture: true, passive: false });
+  if ('manual' in el.dataset) addEventListener('error', () => { if (!ready) end(); });   // a game that failed to start can't call done()
+  addEventListener('load', () => { loaded = true; });
+  addEventListener('DOMContentLoaded', () => setTimeout(() => { loaded = true; }, 2500));   // offline, a web font can hold 'load' back
+  requestAnimationFrame(function tick() {
+    if (!SP.up) return;
+    requestAnimationFrame(tick);
+    const m = document.querySelector('dialog:modal');   // a <dialog> the game opened meanwhile went on top: go back over it
+    if (m && m !== modal) { modal = m; raise(); }
+    if (!skipped && pressed()) SP.skip();
+    if ('manual' in el.dataset || !loaded) return;
+    if (el.dataset.on && performance.now() - t0 < 15000 && !document.querySelector(el.dataset.on)) return;
+    if (++n > 4) SP.done();
+  });
+  return SP;
+})();
+</script>
+<script>for (let i = 0; i < 4; i++) document.write('<scr' + 'ipt src="data:text/javascript,' + i + '"></scr' + 'ipt>');</script>
+<!-- /SPLASH -->
 <div id="wrap">
   <canvas id="c"></canvas>
   <!-- Tube face: corners pulled in, edge midpoints flush with the box, so the
@@ -237,17 +322,31 @@ html.crt-on:not(.crt-warp) canvas#c{clip-path:url(#crt-curve);
   <div id="overlay-htp" class="cm-overlay">
     <h2>How to Play</h2>
     <hr>
+    <div id="htp-kb">
     <p><span class="key">W</span> <span class="key">A</span> <span class="key">S</span> <span class="key">D</span> &nbsp;Move</p>
     <p>🖱️ &nbsp;<span class="key">Mouse</span> &nbsp;Look around</p>
     <p><span class="key">E</span> &nbsp;Interact — extinguish candles, open doors, enter/exit hiding spots</p>
     <p><span class="key">M</span> &nbsp;Toggle map &nbsp;&nbsp; <span class="key">P</span> / <span class="key">Esc</span> &nbsp;Pause</p>
+    </div>
+    <div id="htp-pad" hidden>
+    <p><span class="key">Left stick</span> &nbsp;Move</p>
+    <p><span class="key">Right stick</span> &nbsp;Look around</p>
+    <p><span class="key">A</span> &nbsp;Interact — extinguish candles, open doors, enter/exit hiding spots</p>
+    <p><span class="key">Y</span> &nbsp;Toggle map &nbsp;&nbsp; <span class="key">Menu</span> &nbsp;Pause</p>
+    </div>
     <hr>
     <p>Candles keep the entity at bay — three on the first floor, four on the second, five on the last. Extinguish them all to unlock the exit door, then descend.</p>
     <p>The entity patrols the manor. It will investigate extinguished candles and chase you on sight. Candle light repels it — stay near the flame.</p>
     <p>Hide inside <strong style="color:rgba(200,178,128,0.9)">cabinets</strong> to break line of sight. If it sees you enter, it will not be fooled.</p>
     <p>Each floor grows larger and darker — and the entity grows bolder the deeper you go. Beyond the third floor's door lies the way out.</p>
     <p>If it catches you, the manor shifts and that floor begins again — but the clock never stops. Escape without being caught at all, if you can.</p>
-    <button class="cm-close" onclick="closeOverlay()">Close</button>
+    <div class="htp-foot">
+      <div class="cm-presets htp-toggle" id="htp-toggle">
+        <button type="button" data-v="kb" onclick="setHtpPad(false)">Keyboard &amp; mouse</button>
+        <button type="button" data-v="pad" onclick="setHtpPad(true)">Controller</button>
+      </div>
+      <button class="cm-close" onclick="closeOverlay()">Close</button>
+    </div>
   </div>
 
   <div id="overlay-settings" class="cm-overlay">
@@ -258,6 +357,19 @@ html.crt-on:not(.crt-warp) canvas#c{clip-path:url(#crt-curve);
       <input type="range" id="sl-sens" min="1" max="100" value="50"
              oninput="applySens(this.value);document.getElementById('vl-sens').textContent=this.value">
       <span class="val-label" id="vl-sens">50</span>
+    </div>
+    <div class="setting-row pad-conn-only">
+      <span class="setting-label">Stick Sensitivity</span>
+      <input type="range" id="sl-padsens" min="1" max="100" value="50"
+             oninput="applyPadSens(this.value);document.getElementById('vl-padsens').textContent=this.value">
+      <span class="val-label" id="vl-padsens">50</span>
+    </div>
+    <div class="setting-row pad-conn-only">
+      <span class="setting-label">Invert Look</span>
+      <div class="cm-presets" id="padinv-presets">
+        <button type="button" class="on" data-v="0" onclick="applyPadInvert(0)">Off</button>
+        <button type="button" data-v="1" onclick="applyPadInvert(1)">On</button>
+      </div>
     </div>
     <div class="setting-row">
       <span class="setting-label">Game Volume</span>
@@ -374,12 +486,39 @@ function openOverlay(id){
   if(typeof gameState!=='undefined'&&typeof GS!=='undefined'&&gameState===GS.PLAYING)gameState=GS.PAUSED;
   // The board is fetched fresh every time it's opened.
   if(id==='overlay-leaderboard'){try{if(window.__cmLB)window.__cmLB.refresh();}catch(e){}}
+  if(id==='overlay-htp')syncHtp();
 }
 function closeOverlay(){
   hideAllOverlays();
   overlayOpen=false;
 }
 function applySens(v){MOUSE_SENS=0.000014+v/100*0.001766;savePrefs();}
+// Gamepad look: 50 = PAD_LOOK_RATE rad/s at full stick, scaling ×0.25…×2 across the slider
+const PAD_LOOK_RATE=2.6;
+let padLookMul=1,padInvert=false;
+function applyPadSens(v){padLookMul=Math.pow(2,(v-50)/25);savePrefs();}
+function applyPadInvert(v){
+  padInvert=!!+v;
+  const b=document.querySelectorAll('#padinv-presets button');
+  for(let i=0;i<b.length;i++)b[i].classList.toggle('on',+b[i].dataset.v===(padInvert?1:0));
+  savePrefs();
+}
+// How to Play: keyboard or controller list. Opens on the controller list while a pad is connected.
+let htpPad=true;
+function setHtpPad(v){htpPad=!!v;syncHtp();}
+function syncHtp(){
+  const pad=padConnected()&&htpPad;
+  document.getElementById('htp-kb').hidden=pad;
+  document.getElementById('htp-pad').hidden=!pad;
+  const b=document.querySelectorAll('#htp-toggle button');
+  for(let i=0;i<b.length;i++)b[i].classList.toggle('on',(b[i].dataset.v==='pad')===pad);
+}
+function padConnected(){
+  const l=navigator.getGamepads?navigator.getGamepads():[];
+  for(let i=0;i<(l?l.length:0);i++)if(l[i]&&l[i].connected)return true;
+  return false;
+}
+function padActive(){return document.documentElement.classList.contains('cm-pad');}
 function applyVol(v){
   gameVolume=v/100;
   if(masterGain)masterGain.gain.setTargetAtTime(gameVolume,AC.currentTime,0.05);
@@ -435,7 +574,9 @@ function savePrefs(){
     sens:+document.getElementById('sl-sens').value,
     vol:+document.getElementById('sl-vol').value,
     bright:+document.getElementById('sl-bright').value,
-    crt:+document.getElementById('sl-crt').value
+    crt:+document.getElementById('sl-crt').value,
+    padSens:+document.getElementById('sl-padsens').value,
+    padInv:padInvert?1:0
   }));}catch(e){}
 }
 function loadPrefs(){
@@ -451,6 +592,9 @@ function loadPrefs(){
     // is no longer optional, and a 0 here would leave no button lit.
     const sc=document.getElementById('sl-crt');
     if(sc&&typeof p.crt==='number')sc.value=p.crt>70?100:55;
+    const sp=document.getElementById('sl-padsens');
+    if(sp&&typeof p.padSens==='number'){sp.value=p.padSens;document.getElementById('vl-padsens').textContent=p.padSens;applyPadSens(p.padSens);}
+    if(typeof p.padInv==='number')applyPadInvert(p.padInv);
   }catch(e){}
 }
 const cvs=document.getElementById('c');
@@ -918,7 +1062,9 @@ resize();window.addEventListener('resize',resize);
 
 // Pointer lock + fullscreen
 function engagePointerLock(){
-  cvs.requestPointerLock();
+  // a refused lock (no user gesture, e.g. Resume from the gamepad) rejects its promise — not an error
+  const p=cvs.requestPointerLock();
+  if(p&&p.catch)p.catch(()=>{});
   if(document.fullscreenElement!==document.documentElement)
     document.documentElement.requestFullscreen().catch(()=>{});
 }
@@ -943,23 +1089,24 @@ cvs.addEventListener('click',function(e){
   let cx2=mp.x,cy2=mp.y;
   let btns=(gameState===GS.TITLE)?titleBtns:(gameState===GS.PAUSED)?pauseBtns:(gameState===GS.GAMEOVER)?deathBtns:(gameState===GS.VICTORY)?victoryBtns:[];
   for(let b of btns){
-    if(cx2>=b.x&&cx2<=b.x+b.w&&cy2>=b.y&&cy2<=b.y+b.h){
-      if(b.id)openOverlay(b.id);
-      else if(b.action==='play'){startCutscene();}
-      else if(b.action==='resume'){pauseConfirm=false;gameState=GS.PLAYING;engagePointerLock();}
-      else if(b.action==='restart')restartGame();
-      else if(b.action==='retryFloor')retryFloor();
-      else if(b.action==='menu')returnToMenu();
-      else if(b.action==='returnToMenu'){pauseConfirm=true;}
-      else if(b.action==='confirmLeave'){pauseConfirm=false;returnToMenu();}
-      else if(b.action==='cancelLeave'){pauseConfirm=false;}
-      else if(b.action==='exitGame'){if(window.__glShowExit)window.__glShowExit();}
-      return;
-    }
+    if(cx2>=b.x&&cx2<=b.x+b.w&&cy2>=b.y&&cy2<=b.y+b.h){menuAction(b);return;}
   }
   // Recover pointer lock if it was lost across the intro cutscene transition
   if(gameState===GS.PLAYING&&!pointerLocked)engagePointerLock();
 });
+// One canvas-menu button's action — the mouse click above and the gamepad's A both land here
+function menuAction(b){
+  if(b.id)openOverlay(b.id);
+  else if(b.action==='play'){startCutscene();}
+  else if(b.action==='resume'){pauseConfirm=false;gameState=GS.PLAYING;engagePointerLock();}
+  else if(b.action==='restart')restartGame();
+  else if(b.action==='retryFloor')retryFloor();
+  else if(b.action==='menu')returnToMenu();
+  else if(b.action==='returnToMenu'){pauseConfirm=true;}
+  else if(b.action==='confirmLeave'){pauseConfirm=false;returnToMenu();}
+  else if(b.action==='cancelLeave'){pauseConfirm=false;}
+  else if(b.action==='exitGame'){if(window.__glShowExit)window.__glShowExit();}
+}
 let _mouseDeltaX=0;
 /* ── The 90-degree camera jump ─────────────────────────────────────────────
    Pointer lock hands us raw movementX/Y, and both Chrome and Electron
@@ -1902,23 +2049,35 @@ function startWindLoop(){
   f1.type='bandpass';f1.frequency.value=180;f1.Q.value=0.4;f2.type='lowpass';f2.frequency.value=300;g.gain.value=0.5;
   s.buffer=buf;s.loop=true;s.connect(f1);f1.connect(f2);f2.connect(g);g.connect(masterGain);s.start();
 }
-function startHeartbeat(intensity){
-  stopHeartbeat();
-  heartbeatInterval=setInterval(function(){playHeartbeat(intensity);},Math.max(300,900-intensity*600));
+// Heartbeats are written 1 s ahead on the audio clock, so a slow frame can't delay or bunch them; after a longer
+// freeze the missed ones are skipped, in step. show() runs as each beat is heard. Returns stop(): beats written but
+// not yet heard are dropped, one already sounding rings out; it returns the time of the last beat heard, so a loop
+// restarted at a new rate (from=that) carries on from it instead of pausing.
+function beatLoop(ms,beat,show,from){
+  const T=ms/1000,due=[],t0=AC.currentTime;let last=from||0,next=t0-last<2?Math.max(t0+0.02,last+T):t0+T;
+  function write(){
+    const now=AC.currentTime;
+    while(due.length&&due[0].t<=now){last=due.shift().t;show();}
+    while(next<now)next+=T;
+    for(;next<now+1;next+=T)due.push({t:next,gains:beat(next-now)});
+  }
+  write();const id=setInterval(write,30);
+  return function(){clearInterval(id);for(const b of due)if(b.t>AC.currentTime)for(const g of b.gains)g.disconnect();else last=b.t;return last;};
 }
-function stopHeartbeat(){if(heartbeatInterval){clearInterval(heartbeatInterval);heartbeatInterval=null;}lastHeartInterval=0;}
+function startHeartbeat(intensity){
+  const from=heartbeatInterval?heartbeatInterval():0;   // a new rate, or a fresh start
+  heartbeatInterval=beatLoop(Math.max(300,900-intensity*600),function(d){return [playThump(d,2.55+intensity*1.95),playThump(d+0.12,1.65+intensity*1.35)];},function(){heartPulse=1.0;},from);
+}
+function stopHeartbeat(){if(heartbeatInterval){heartbeatInterval();heartbeatInterval=null;}lastHeartInterval=0;}
 let heartPulse=0; // 0..1, set to 1 each heartbeat, decays per frame
-function playHeartbeat(i){heartPulse=1.0;playThump(0,2.55+i*1.95);playThump(0.12,1.65+i*1.35);}
 function startHideHeartbeat(intensity){
   if(hideHeartbeatInterval)return; // already running
   let interval=Math.max(700,1400-intensity*600);
-  hideHeartbeatInterval=setInterval(function(){
-    playThump(0,0.35+intensity*0.3);playThump(0.15,0.22+intensity*0.2);
-    hideShakeAmt=Math.max(hideShakeAmt,1.2+intensity*1.8);
-  },interval);
+  hideHeartbeatInterval=beatLoop(interval,function(d){return [playThump(d,0.35+intensity*0.3),playThump(d+0.15,0.22+intensity*0.2)];},
+    function(){hideShakeAmt=Math.max(hideShakeAmt,1.2+intensity*1.8);});
 }
 function stopHideHeartbeat(){
-  if(hideHeartbeatInterval){clearInterval(hideHeartbeatInterval);hideHeartbeatInterval=null;}
+  if(hideHeartbeatInterval){hideHeartbeatInterval();hideHeartbeatInterval=null;}
   hideShakeAmt=0;
 }
 function playThump(delay,vol){
@@ -1928,6 +2087,7 @@ function playThump(delay,vol){
   g.gain.linearRampToValueAtTime(vol,AC.currentTime+delay+0.02);
   g.gain.exponentialRampToValueAtTime(0.001,AC.currentTime+delay+0.18);
   o.connect(f);f.connect(g);g.connect(masterGain);o.start(AC.currentTime+delay);o.stop(AC.currentTime+delay+0.2);
+  return g;
 }
 function playEntityStep(dist,state){
   let vol=Math.max(0,1-dist/8)*0.5;
@@ -2137,6 +2297,7 @@ function stopStunLoop(){
   try{nSrc.stop(t+0.6);}catch(e){}
   stunLoopNodes=null;
 }
+let humVol=0;
 function updateEntityHum(dist,state){
   if(!audioStarted)return;
   let vol=state===ES.HUNT?Math.max(0,(6-dist)/6)*0.15:0;
@@ -2146,8 +2307,9 @@ function updateEntityHum(dist,state){
     humNode.type='sawtooth';humNode.frequency.value=42;humGain.gain.value=0;
     humNode.connect(f);f.connect(humGain);humGain.connect(masterGain);humNode.start();
   }
-  if(stereoPanner)stereoPanner.pan.value=getEntityPan();
-  humGain.gain.setTargetAtTime(vol,AC.currentTime,0.4);
+  // written only when they have moved, not every frame
+  if(stereoPanner){const p=getEntityPan();if(Math.abs(p-stereoPanner.pan.value)>0.02)stereoPanner.pan.value=p;}
+  if(humVol!==vol&&(!vol||Math.abs(vol-humVol)>0.002)){humVol=vol;humGain.gain.setTargetAtTime(vol,AC.currentTime,0.4);}
   // Proximity static — active within 5 tiles regardless of entity state
   let prox5=Math.max(0,1-dist/5);
   if(prox5>0.04&&Math.random()<prox5*0.28){
@@ -4189,7 +4351,7 @@ function drawHUD(){
     let lines=(interactPrompt&&interactSub)?2:1,boxH=lines===2?48:30;
     ctx.fillStyle='rgba(0,0,0,0.55)';ctx.fillRect(CW/2-170,CH-boxH-14,340,boxH);
     ctx.textAlign='center';
-    if(interactPrompt){ctx.fillStyle='rgba(225,205,165,0.95)';ctx.font='13px Georgia';ctx.fillText(interactPrompt,CW/2,CH-(interactSub?50:25));}
+    if(interactPrompt){ctx.fillStyle='rgba(225,205,165,0.95)';ctx.font='13px Georgia';ctx.fillText(padActive()?interactPrompt.replace(/^E —/,'A —'):interactPrompt,CW/2,CH-(interactSub?50:25));}
     if(interactSub){ctx.fillStyle='rgba(190,160,110,0.85)';ctx.font='11px Georgia';ctx.fillText(interactSub,CW/2,CH-25);}
   }
   ctx.strokeStyle='rgba(200,200,200,0.22)';ctx.lineWidth=1;
@@ -4748,7 +4910,8 @@ function drawDeath(){
     ctx.fillStyle='rgba(175,155,115,'+(ta*0.75)+')';ctx.font='14px Georgia';ctx.fillText('Floor '+floor+'  —  '+(candlesTotal-candlesLit)+' of '+candlesTotal+' candles extinguished',CW/2,CH/2+8);
     // Floor 1: Try Again | Main Menu.  Deeper: Retry Floor N | New Run | Main Menu —
     // a death below floor 1 costs the floor (and time), never the floors already won.
-    const deep=floor>1,labels=deep?['Retry Floor '+floor+'  (R)','New Run','Main Menu']:['Try Again  (R)','Main Menu'];
+    const rk=padActive()?'':'  (R)';   // the R shortcut means nothing on a gamepad
+    const deep=floor>1,labels=deep?['Retry Floor '+floor+rk,'New Run','Main Menu']:['Try Again'+rk,'Main Menu'];
     const acts=deep?['retryFloor','restart','menu']:['restart','menu'];
     let btnW=deep?120:110,btnH=26,btnGap=14,btnY=CH/2+28;
     let x0=CW/2-(labels.length*btnW+(labels.length-1)*btnGap)/2;
@@ -4794,7 +4957,7 @@ function drawPause(){
     ctx.fillStyle='rgba(200,178,128,0.95)';ctx.font=Math.round(28*dscale)+'px Georgia';
     ctx.fillText('PAUSED',sx,sy-46*dscale);
     ctx.fillStyle='rgba(155,135,90,0.75)';ctx.font=Math.round(12*dscale)+'px Georgia';
-    ctx.fillText('Click Resume to continue',sx,sy-24*dscale);
+    ctx.fillText(padActive()?'Press Menu to continue':'Click Resume to continue',sx,sy-24*dscale);
     let btnW=100*dscale,btnH=22*dscale,btnGap=16*dscale;
     let resumeW=btnW*2+btnGap,resumeX=sx-resumeW/2,row0y=sy-4*dscale;
     let mx=menuMouseX*dscale,my=menuMouseY*dscale;
@@ -5247,7 +5410,8 @@ function drawGame(){
   checkInteractPrompt();drawHUD();
   if(showMap)drawMapOverlay();
   // Pointer lock prompt — only show when playing (not when pause overlay draws on top)
-  if(!pointerLocked&&gameState===GS.PLAYING){
+  // (a gamepad player needs no capture)
+  if(!pointerLocked&&gameState===GS.PLAYING&&!padActive()){
     let dscale=parseFloat(cvs.style.width)/CW||1;
     ctx.save();ctx.scale(1/dscale,1/dscale);
     ctx.fillStyle='rgba(0,0,0,0.55)';
@@ -5280,9 +5444,11 @@ function movePlayer(){
   if(keys.back){vx-=ax;vy-=ay;}
   if(keys.strafeRight){vx+=rx;vy+=ry;}
   if(keys.strafeLeft){vx-=rx;vy-=ry;}
-  // Normalize diagonal
+  // the gamepad's left stick: analog, so a half push creeps (padMoveX/Y are 0 without a pad)
+  vx+=ax*-padMoveY+rx*padMoveX;vy+=ay*-padMoveY+ry*padMoveX;
+  // Normalize diagonal (keys always reach full speed; a stick under 1 walks slower)
   let vlen=Math.sqrt(vx*vx+vy*vy);
-  if(vlen>0){vx=vx/vlen*PLAYER_SPEED;vy=vy/vlen*PLAYER_SPEED;}
+  if(vlen>0){const sp=PLAYER_SPEED*Math.min(1,vlen)/vlen;vx*=sp;vy*=sp;}
   playerVX=vx;playerVY=vy;
   if(vlen===0)return;
 
@@ -5448,6 +5614,7 @@ function respawnEntity(){
 }
 let deathTargetAngle=0;
 function triggerDeath(){
+  padRumble(1);   // the catch, felt (only for a pad used in the last 15 s)
   playerHiding=false;playerHidingCabinet=null;hidingCompromised=false;
   stopHideHeartbeat();
   deathBtns=[];
@@ -5944,7 +6111,7 @@ function vicDawnChord(){
 /* ==================== END VICTORY SEQUENCE ==================== */
 
 /* ==================== INTRO CUTSCENE ==================== */
-/* v2 — see _dev/coldmere-intro-v2/DEVLOG.md. Built from four source     */
+/* v2 — see _dev/coldmere/intro-v2/DEVLOG.md. Built from four source     */
 /* files in that folder's src/ and spliced in by build.mjs; edit THOSE,  */
 /* never this block inside the HTML.                                     */
 /*                                                                       */
@@ -5981,16 +6148,26 @@ function vicDawnChord(){
 
 const CUT_D0=48,CUT_DEND=2.05,CUT_F=185,CUT_TRAVEL=CUT_D0-CUT_DEND;
 const CUT_T={
-  WALK :14.60,   // forward motion stops, 2.05 m short of the door
-  TILT :15.75,   // tilt-up peaks — you take the facade in
-  REACH:16.15,   // the arm starts up out of frame
-  GRAB :16.95,   // the hand closes on the ring
-  HEAVE:17.30,   // first pull. Frozen shut: it does not move
-  PULL :18.05,   // it lets go — the swing starts here
-  OPEN :20.15,   // fully open, settled against the stop
-  FLOOD:20.40,   // you step over the threshold
-  END  :21.80
+  WALK :16.80,   // forward motion stops, 2.05 m short of the door
+  TILT :17.00,   // squared up to the door — the sidestep to the ring starts
+  REACH:17.35,   // the arm starts up out of frame
+  GRAB :18.25,   // the hand closes on the ring
+  HEAVE:18.60,   // first pull. Frozen shut: it does not move
+  PULL :19.35,   // it lets go — the swing starts here
+  OPEN :21.75,   // fully open, settled against the stop
+  FLOOD:21.95,   // you step over the threshold
+  END  :23.35
 };
+/* when the hand comes off the ring — the leaf coasts the rest on its own weight */
+const CUT_RELEASE=CUT_T.PULL+(CUT_T.OPEN-CUT_T.PULL)*0.66;
+/* The window beat, in the order it happens to you. The lamp stutters, and THAT
+   is what makes you look: the head starts up a reaction-time later, the feet
+   stop under it, and it is only once you are properly looking that the glass
+   turns, gutters and dies. You stay on the dark window for a moment, and then
+   look back down at the door. */
+const CUT_FIG_T0=10.40, CUT_FLICK_T=11.00, CUT_LOOK_T0=11.20, CUT_RED_T0=12.20,
+      CUT_GUTTER_T=12.75, CUT_SNUFF_T=13.47, CUT_LOOK_T1=14.12, CUT_FIG_T1=CUT_SNUFF_T;
+const CUT_GAZE_X=-3.30, CUT_GAZE_Y=5.55;    // middle of that window, metres
 const CUT_HOR=CH*0.5;
 /* 38deg. An outward door cannot go as far as an inward one before it stops
    presenting its face to a camera standing in front of it and turns into a
@@ -6028,6 +6205,24 @@ function cutBump(t,a,b,edge){
   return Math.min(cutEase((t-a)/w),cutEase((b-t)/w));
 }
 function cutLerp(a,b,u){return a+(b-a)*u;}
+/* A head turning to look at something: quick off the mark, long soft arrival.
+   Critically damped, third order, so it eases off rest and never overshoots;
+   95% there after 6.3/w seconds. A symmetric ease here reads as a camera crane. */
+function cutHead(dt,w){const x=w*dt;return x<=0?0:1-(1+x+x*x/2)*Math.exp(-x);}
+function cutLook(t){return cutHead(t-CUT_LOOK_T0,6.4)*(1-cutHead(t-CUT_LOOK_T1,4.9));}
+/* The lamp behind the glass, 0..1. Steps, not a sine: a flame being knocked
+   about cuts out and catches again, at no regular interval. */
+const CUT_LAMP=[
+  [CUT_FLICK_T,0.35],[CUT_FLICK_T+0.06,1],[CUT_FLICK_T+0.17,0.12],[CUT_FLICK_T+0.24,0.85],
+  [CUT_FLICK_T+0.31,0.45],[CUT_FLICK_T+0.36,1],
+  [CUT_GUTTER_T,0.10],[CUT_GUTTER_T+0.05,1],[CUT_GUTTER_T+0.21,0.05],[CUT_GUTTER_T+0.29,0.9],
+  [CUT_GUTTER_T+0.35,0.04],[CUT_GUTTER_T+0.41,0.75],[CUT_GUTTER_T+0.52,0.06],[CUT_GUTTER_T+0.56,0.55],
+  [CUT_GUTTER_T+0.60,0.03],[CUT_GUTTER_T+0.66,0.35]];
+function cutLamp(t){
+  if(t>=CUT_SNUFF_T)return 0.35*Math.max(0,1-(t-CUT_SNUFF_T)/0.22);   // the last of the wick
+  let v=1;for(const k of CUT_LAMP)if(t>=k[0])v=k[1];
+  return v;
+}
 /* ---------- detail fade ----------
    Every piece of detail on the manor used to switch on at a hard `sc > n`
    threshold, so walking up the drive popped a dozen separate things into
@@ -6075,7 +6270,10 @@ function cutWalkVel(t){
   if(t<=0)return 0;
   let v=cutEase(t/1.95);                                     // set off
   v*=1-0.74*cutBump(t,7.15,9.90,0.40);                       // the mere cracks: you slow right down and look
-  v*=1-cutEase((t-(CUT_T.WALK-3.0))/3.0);                    // slow onto the steps
+  /* the lamp stutters: you stop at the foot of the steps to look up at it, and
+     what is left of the walk afterwards is slower than what came before */
+  v*=1-cutEase((t-CUT_FLICK_T-0.05)/1.25)+0.70*cutEase((t-CUT_LOOK_T1+0.12)/1.0);
+  v*=1-cutEase((t-(CUT_T.WALK-1.7))/1.7);                    // slow onto the steps
   return cutClamp(v,0,1);
 }
 const CUT_WALK_N=1024;
@@ -6103,17 +6301,18 @@ function cutWalkP(t){
    stuck door letting go rather than as a dropped frame. Verified by
    verify.mjs, which differentiates this twice across 4000 samples.
 
-     0.00-0.09  it cracks free and jumps 7 degrees
-     0.09-0.20  hangs there — you shift your weight and re-grip
-     0.20-0.86  the heave, most of the arc
-     0.86-0.94  a degree past the stop
-     0.94-1.00  and back onto it                                            */
+     0.00-0.08  it cracks free and jumps 5 degrees
+     0.08-0.19  hangs there, creeping — you shift your weight and re-grip
+     0.19-0.90  the heave. The fifth number skews it: a door this heavy takes
+                its time getting going and carries on after you let go of it
+     0.90-0.95  gives a touch against the stop
+     0.95-1.00  and comes back off it                                       */
 const CUT_SWING=[
-  [0.00,0.09,0.000,0.113],
-  [0.09,0.20,0.113,0.128],
-  [0.20,0.86,0.128,0.978],
-  [0.86,0.94,0.978,1.014],
-  [0.94,1.00,1.014,1.000]
+  [0.00,0.08,0.000,0.125,1],
+  [0.08,0.19,0.125,0.150,1],
+  [0.19,0.90,0.150,1.000,1.22],
+  [0.90,0.95,1.000,1.016,1],
+  [0.95,1.00,1.016,1.000,1]
 ];
 function cutDoorAngle(p){
   if(p<=0)return 0;
@@ -6121,7 +6320,7 @@ function cutDoorAngle(p){
   for(let i=0;i<CUT_SWING.length;i++){
     const s=CUT_SWING[i];
     if(p<=s[1]||i===CUT_SWING.length-1)
-      return CUT_THMAX*cutLerp(s[2],s[3],cutEase((p-s[0])/(s[1]-s[0])));
+      return CUT_THMAX*cutLerp(s[2],s[3],cutEase(Math.pow((p-s[0])/(s[1]-s[0]),s[4])));
   }
   return CUT_THMAX;
 }
@@ -6142,14 +6341,15 @@ function cutDoorAngle(p){
    leaf stays presented to the camera the entire time, and it never projects
    narrower than 66 px. verify.mjs checks all three; retune at your peril. */
 const CUT_CAM_ASIDE=0.95, CUT_CAM_SHOVE=0.25, CUT_CAM_BACK=0.20;
+const CUT_CAM_IN=0.30;      // the half step in that puts the ring within arm's reach
 function cutDoorCam(t){
   const pull=cutClamp((t-CUT_T.PULL)/(CUT_T.OPEN-CUT_T.PULL),0,1);
   const shove=cutEase5(cutClamp(pull/0.62,0,1));
-  const lean=cutBump(t,CUT_T.HEAVE-0.18,CUT_T.PULL+0.10,0.45);  // the heave loads you forward
-  const aside=cutEase5(cutClamp((t-CUT_T.TILT)/(CUT_T.HEAVE-CUT_T.TILT),0,1));
+  const lean=cutBump(t,CUT_T.HEAVE-0.18,CUT_T.PULL+0.10,0.45);  // your weight going back onto the ring
+  const aside=cutEase5(cutClamp((t-CUT_T.TILT)/(CUT_T.GRAB+0.10-CUT_T.TILT),0,1));   // planted before you pull
   const thr=cutClamp((t-CUT_T.FLOOD)/(CUT_T.END-CUT_T.FLOOD),0,1);
   const step=cutEase5(thr);
-  let d =cutLerp(CUT_DEND-0.085*lean,CUT_DEND+CUT_CAM_BACK,shove);
+  let d =cutLerp(CUT_DEND-CUT_CAM_IN*aside+0.07*lean,CUT_DEND+CUT_CAM_BACK,shove);   // leaning back on it, then giving ground
   let cx=CUT_CAM_ASIDE*aside+CUT_CAM_SHOVE*shove;
   d =cutLerp(d ,0.78,step);                             // ...then walk through it
   cx=cutLerp(cx,0.04,cutEase5(cutClamp((thr-0.25)/0.75,0,1)));
@@ -6192,6 +6392,8 @@ for(let i=0;i<20;i++){
    dirt on the lens. Left as a note rather than a deletion because the beat is
    worth having if it is ever drawn at a size that carries it. */
 const CUT_STARS=[];for(let i=0;i<74;i++)CUT_STARS.push({x:cutRand(i*3+1)*CW,y:4+cutRand(i*7+2)*CUT_HOR*0.72,a:0.16+cutRand(i*13+3)*0.54,tw:0.8+cutRand(i*17+4)*2.0,ph:cutRand(i*19+5)*6.28});
+/* and the ones above the frame, for when you look up */
+for(let i=0;i<40;i++)CUT_STARS.push({x:cutRand(i*5+401)*CW,y:4-cutRand(i*11+402)*130,a:0.16+cutRand(i*13+403)*0.5,tw:0.8+cutRand(i*17+404)*2.0,ph:cutRand(i*19+405)*6.28});
 const CUT_CLOUDS=[];for(let i=0;i<7;i++)CUT_CLOUDS.push({y:10+cutRand(i*23+6)*74,h:12+cutRand(i*29+7)*20,w:140+cutRand(i*31+8)*210,sp:4+cutRand(i*37+9)*5,off:cutRand(i*41+10)*900,a:0.40+cutRand(i*43+11)*0.32});
 const CUT_CIRRUS=[];for(let i=0;i<9;i++)CUT_CIRRUS.push({y:8+cutRand(i*59+3)*54,w:90+cutRand(i*67+8)*160,sp:1.1+cutRand(i*71+2)*1.4,off:cutRand(i*73+6)*900,a:0.05+cutRand(i*79+4)*0.07,th:1+cutRand(i*83+7)*2});
 const CUT_RIDGE=[];for(let i=0;i<=64;i++)CUT_RIDGE.push(3+cutRand(i*53+13)*12);
@@ -6221,8 +6423,6 @@ const CUT_WINS=[
   {x:-2.20,y:8.6,w:0.60,h:1.2,lit:0},{x:1.60,y:8.6,w:0.60,h:1.2,lit:0},
   // the grand arched window over the door — always a black mouth
   {x:-0.7,y:4.9,w:1.4,h:2.3,lit:0,arch:1}];
-const CUT_FIG_T0=10.40,CUT_FIG_T1=13.20,CUT_SNUFF_T=13.20;
-const CUT_RED_T0=CUT_SNUFF_T-1.45;    // yellow → red, holds, strobes twice, dies
 
 /* ---------- lifecycle ---------- */
 function startCutscene(){
@@ -6239,12 +6439,12 @@ function startCutscene(){
   const smoke=[];
   cut={t0:performance.now(),last:performance.now(),flakes,specks,drift,rooks,smoke,breaths:[],puffs:[],
     gust:0.4,gustPeak:0,
-    s:0,d:CUT_D0,v:0,eye:1.55,cx:0,yaw:0,stepPh:0,lastStep:-1,nextBreath:2.6,
+    s:0,d:CUT_D0,v:0,eye:1.55,cx:0,yaw:0,pitch:0,f:CUT_F,look:0,lamp:1,creak:null,gazeD:CUT_D0,side:0,chips:[],stepPh:0,lastStep:-1,nextBreath:2.6,
     tipAt:-1e9,skipReq:false,ending:0,skipped:false,
-    gapC:{x:CW/2,y:CUT_HOR},zoomC:null,ringS:null,doorTh:0,shutter:{a:0,v:0,next:12.2},
+    gapC:{x:CW/2,y:CUT_HOR},zoomC:null,ringS:null,gripS:null,doorTh:0,shutter:{a:0,v:0,next:12.2},
     vane:0,vaneV:0,
     sfx:{gate:false,boom:false,snuff:false,groan:false,grab:false,heave:false,unstick:false,
-         creak:false,warm:false,rooks:false,bell:false,latch:false,stop:false}};
+         creak:false,warm:false,rooks:false,bell:false,latch:false,stop:false,knock:false,knock2:false,dread:false,gasp:false,exhale:false,sleeve:false}};
   gameState=GS.CUTSCENE;
   engagePointerLock();
   startCutAudio();
@@ -6314,12 +6514,25 @@ function updateCut(t,dt,now){
   const dd=CUT_D0-c.s;
   c.eye=1.55+0.17*cutEase((5.25-dd)/0.62)+0.17*cutEase((4.45-dd)/0.62)+0.17*cutEase((3.65-dd)/0.62);
   /* --- head turn ---
-     You look left at the mere when the ice goes off, and back by 10.2s. Also a
-     small glance up at the lit window as it turns. A pinhole yaw at these angles
-     is a screen translation, which is exactly how the tilt already works. */
-  c.yaw=78*cutBump(t,7.25,10.30,0.30);
+     You look left at the mere when the ice goes off, and back by 10.2s, and
+     then up at the lit window when its lamp starts to go. A pinhole yaw or
+     pitch at these angles is a screen translation.
+     The look is aimed AT the window rather than being a fixed amount of tilt:
+     pitch is whatever brings the glass to just above mid-frame from where you
+     are standing, so it stays put in your view while your feet are still
+     carrying you in under it. The aim is latched as you look away. */
+  c.look=cutLook(t);
+  c.f=CUT_F*(1+0.42*c.look);                 // attention narrows, a little
+  if(t<CUT_LOOK_T1)c.gazeD=c.d;
+  const flinch=cutBump(t,CUT_SNUFF_T+0.05,CUT_SNUFF_T+0.75,0.22);
+  c.pitch=c.look*Math.max(0,156-CUT_HOR+(CUT_GAZE_Y-c.eye)*c.f/c.gazeD)-5*flinch
+         +11*cutEase((t-CUT_T.WALK+1.3)/1.6);
+  c.yaw=78*cutBump(t,7.25,10.30,0.30)-c.look*0.82*CUT_GAZE_X*c.f/c.gazeD;
   /* --- stride --- */
-  if(t<CUT_T.WALK+0.4)c.stepPh+=dt*(0.28+1.34*c.v);
+  /* `side` is the shuffle across to the ring. Standing still is standing still:
+     the cadence goes to nothing with the speed. */
+  c.side=cutBump(t,CUT_T.TILT,CUT_T.GRAB+0.10,0.35);
+  if(t<CUT_T.GRAB+0.2)c.stepPh+=dt*(0.28*cutClamp(c.v*8,0,1)+1.34*c.v+1.5*c.side);
   if(t>CUT_T.FLOOD)c.stepPh+=dt*1.45;          // two soft steps over the threshold
   let stepIdx=Math.floor(c.stepPh);
   if(stepIdx>c.lastStep&&c.stepPh>0.4){
@@ -6334,6 +6547,7 @@ function updateCut(t,dt,now){
   for(let i=c.puffs.length-1;i>=0;i--)if(t-c.puffs[i].t0>0.9)c.puffs.splice(i,1);
   /* --- breath --- */
   if(t>c.nextBreath&&t<CUT_T.WALK+2.2){c.breaths.push({t0:t,ox:Math.random()*30-15});c.nextBreath=t+3.4+Math.random()*1.5;}
+  if(!c.sfx.snuff&&t>=CUT_SNUFF_T)c.nextBreath=t+0.22;        // and the one you let go when it dies
   for(let i=c.breaths.length-1;i>=0;i--)if(t-c.breaths[i].t0>1.9)c.breaths.splice(i,1);
   /* --- wind --- */
   let gt=cutClamp(0.5+0.62*Math.sin(t*0.23+1.7)*Math.sin(t*0.09+0.4)+0.25*Math.sin(t*0.53),0,1);
@@ -6373,12 +6587,17 @@ function updateCut(t,dt,now){
     const sh=c.shutter;
     const push=(0.55+0.45*c.gust)*(cutBump(t,7.9,8.9,0.40)*1.9
                                   +cutBump(t,11.4,12.6,0.35)*2.4
-                                  +cutBump(t,15.6,16.9,0.35)*1.6);
+                                  +cutBump(t,CUT_T.REACH-0.5,CUT_T.REACH+0.8,0.35)*1.6);
     sh.v+=(push-sh.a*5.2)*dt*4.5-sh.v*dt*3.2;
     sh.a+=sh.v*dt;
     if(sh.a<0){sh.a=0;if(sh.v<-0.55){cutShutterBang(cutClamp(-sh.v*0.5,0.1,0.75));}sh.v*=-0.22;}
     if(sh.a>1.15){sh.a=1.15;sh.v*=-0.4;}
   }
+  /* --- rime and snow shaken off the door ---
+     World space, metres. A pinch comes down when the first heave jars the
+     frame, and the lot goes when the ice in the jamb lets go. */
+  for(const p of c.chips){p.life-=dt;p.vy-=9.8*dt*p.fall;p.vx*=1-dt*1.5;p.x+=p.vx*dt;p.y+=p.vy*dt;p.z+=p.vz*dt;}
+  c.chips=c.chips.filter(p=>p.life>0&&p.y>0.5);
   /* --- weather vane --- */
   c.vaneV+=((0.5+Math.sin(t*0.31)*0.9+Math.sin(t*0.13+2)*0.5)-c.vane)*dt*1.4-c.vaneV*dt*2.2;
   c.vane+=c.vaneV*dt;
@@ -6389,15 +6608,25 @@ function updateCut(t,dt,now){
   if(!S.rooks&&t>=3.05){S.rooks=true;cutSpawnRooks(t);cutRookCaws();}
   if(!S.gate&&c.s>=CUT_GATE_S-1.1){S.gate=true;cutGateSqueak();}
   if(!S.boom&&t>=7.30){S.boom=true;cutIceCrack();}
+  /* every time the lamp drops, you hear it drop — off the same table */
+  const lamp=cutLamp(t);
+  if(lamp<c.lamp-0.3&&t<CUT_SNUFF_T)cutLampSputter(c.lamp-lamp,t>CUT_RED_T0);
+  c.lamp=lamp;
+  if(!S.dread&&t>=CUT_LOOK_T0){S.dread=true;cutWindowDread();}
+  if(!S.gasp&&t>=CUT_RED_T0+0.06){S.gasp=true;cutGasp();}
+  if(!S.exhale&&t>=CUT_SNUFF_T+0.30){S.exhale=true;cutExhale();}
+  if(!S.sleeve&&t>=CUT_T.REACH+0.12){S.sleeve=true;cutSleeve();}
   if(!S.snuff&&t>=CUT_SNUFF_T){S.snuff=true;cutSnuffSting();}
   if(!S.groan&&t>=CUT_T.WALK+0.55){S.groan=true;cutManorGroan();}
   if(!S.grab&&t>=CUT_T.GRAB){S.grab=true;cutRingClink();}
-  if(!S.heave&&t>=CUT_T.HEAVE){S.heave=true;cutFailedHeave();}
+  if(!S.heave&&t>=CUT_T.HEAVE){S.heave=true;cutShakeRime(12);cutFailedHeave();}
   if(!S.latch&&t>=CUT_T.PULL-0.10){S.latch=true;cutLatchRattle();}
-  if(!S.unstick&&t>=CUT_T.PULL+0.02){S.unstick=true;cutUnstickCrack();}
-  if(!S.creak&&t>=CUT_T.PULL+0.14){S.creak=true;cutDoorCreak();}
+  if(!S.unstick&&t>=CUT_T.PULL+0.02){S.unstick=true;cutShakeRime(60);cutUnstickCrack();}
+  if(!S.creak&&t>=CUT_T.PULL){S.creak=true;cutDoorCreak();}
+  if(!S.knock&&t>=CUT_RELEASE+0.24){S.knock=true;cutRingClink(0.7);}      // the ring dropping back on the wood
+  if(!S.knock2&&t>=CUT_RELEASE+0.72){S.knock2=true;cutRingClink(0.3);}
   if(!S.stop&&t>=CUT_T.PULL+(CUT_T.OPEN-CUT_T.PULL)*0.90){S.stop=true;cutDoorStop();}
-  if(!S.warm&&t>=CUT_T.FLOOD){S.warm=true;cutWarmSwell();}
+  if(!S.warm&&t>=CUT_T.PULL+0.55){S.warm=true;cutWarmSwell();}
   // NOTE: no playFloorWhoosh() here. That cue is a gameplay floor-transition sound
   // (peak gain 1.1 + a 90→38Hz sub at 0.7); the whole intro mix sits between 0.009
   // and 0.22, so firing it on the threshold blasted a horn in the player's ear.
@@ -6406,6 +6635,16 @@ function updateCut(t,dt,now){
   if(c.skipReq&&!c.ending){c.ending=now;c.skipped=true;}
   if(c.ending&&c.skipped&&now-c.ending>=330){endCutscene(true);return;}
   if(!c.ending&&t>=CUT_T.END){endCutscene(false);return;}
+}
+function cutShakeRime(n){
+  for(let i=0;i<n;i++){
+    /* round the opening: up the latch jamb, or over the arch */
+    const up=Math.random()<0.5,a=Math.random()*2.6;
+    const x=up?CUT_ARCH_R:Math.cos(a)*CUT_ARCH_R,y=up?0.7+Math.random()*2.5:CUT_ARCH_Y+Math.sin(a)*CUT_ARCH_R;
+    const big=Math.random()<0.35;
+    cut.chips.push({x,y,z:0.05,vx:(Math.random()-0.6)*0.5,vy:Math.random()*0.3,vz:0.15+Math.random()*0.5,
+                    fall:big?0.75:0.16,sz:big?0.020:0.011,life:big?1.1:2.0+Math.random()});
+  }
 }
 function cutSpawnRooks(t){
   const c=cut;
@@ -6427,26 +6666,24 @@ function renderCut(t,now){
   const flk=0.82+0.18*Math.sin(t*2.33+0.4)*Math.sin(t*1.67+1.1)*Math.sin(t*3.1+0.7);
   const flk2=0.78+0.22*Math.sin(t*1.9+2.1)*Math.sin(t*2.7+0.3);
   /* camera feel */
-  const vfac=cutClamp(c.v*1.2,0,1);
+  const vfac=Math.max(cutClamp(c.v*1.2,0,1),0.45*c.side);
   const ph=c.stepPh;
   let worldTY=2.6*vfac*(Math.abs(Math.sin(Math.PI*ph))-0.5)*2;
   let swayX=2.4*Math.sin(Math.PI*ph)*vfac;
   let roll=0.006*Math.sin(Math.PI*ph)*vfac;
   const nx=Math.sin(t*0.9+2)*1.1+Math.sin(t*2.3)*0.5,ny=Math.cos(t*0.7)*0.8;
-  /* arrival tilt-up, then settle on the door */
-  let tilt=26*cutEase((t-CUT_T.WALK)/(CUT_T.TILT-CUT_T.WALK))-15*cutEase((t-CUT_T.TILT)/(CUT_T.REACH-CUT_T.TILT));
   /* the failed heave yanks you forward; the real pull rocks you back onto your heels */
   const heaveP=cutBump(t,CUT_T.HEAVE-0.05,CUT_T.HEAVE+0.55,0.30);
   const pullP=cutClamp((t-CUT_T.PULL)/(CUT_T.OPEN-CUT_T.PULL),0,1);
   const braceP=cutBump(t,CUT_T.PULL,CUT_T.PULL+0.95,0.34);
   worldTY+=5.2*heaveP;roll+=0.010*heaveP;
   worldTY-=4.2*braceP;roll-=0.008*braceP;
-  const HOR=CUT_HOR+tilt;
+  const HOR=CUT_HOR+c.pitch;
   /* door state — one angle, one source of truth, shared by leaf, gap and glow */
   const th=cutDoorAngle(pullP);
   c.doorTh=th;
   const openAmt=cutClamp(th/CUT_THMAX,0,1);
-  const cam={f:CUT_F,d:c.d,s:c.s,eye:c.eye,cx:c.cx,HOR:HOR,
+  const cam={f:c.f,d:c.d,s:c.s,eye:c.eye,cx:c.cx,HOR:HOR,
     px(x,rel){return CW/2+(x-this.cx)*this.f/rel;},
     py(y,rel){return this.HOR+(this.eye-y)*this.f/rel;},
     sc(rel){return this.f/rel;},
@@ -6552,6 +6789,8 @@ function drawCutSky(t,cam,fadeIn){
   let sky=ctx.createLinearGradient(0,-140,0,HOR);
   sky.addColorStop(0,'#020307');sky.addColorStop(0.62,'#070e1c');sky.addColorStop(1,'#0d1524');
   ctx.fillStyle=sky;ctx.fillRect(-260,-260,CW+520,HOR+260);
+  /* everything up here is at infinity: it goes with the pitch, whole */
+  ctx.save();ctx.translate(0,HOR-CUT_HOR);
   /* stars */
   for(const st of CUT_STARS){
     let a=st.a*(0.7+0.3*Math.sin(t*st.tw+st.ph))*fadeIn;
@@ -6605,6 +6844,7 @@ function drawCutSky(t,cam,fadeIn){
     ctx.ellipse(x+cl.w*0.32,cl.y+2,cl.w*0.26,cl.h*0.34,0,0,6.29);
     ctx.fill();
   }
+  ctx.restore();
   /* far treeline, with the chapel spire notched into it */
   ctx.fillStyle='rgba(7,10,16,'+(0.85*fadeIn)+')';
   ctx.beginPath();ctx.moveTo(-260,HOR+1);
@@ -7004,6 +7244,7 @@ function drawCutHedge(t,cam,fadeIn){
 /* ---------- rooks ---------- */
 function drawCutRooks(t,fadeIn){
   const c=cut;
+  ctx.save();ctx.translate(0,c.pitch);
   for(const r of c.rooks){
     const w=Math.sin(r.ph);
     const a=0.72*fadeIn;
@@ -7014,6 +7255,7 @@ function drawCutRooks(t,fadeIn){
     ctx.quadraticCurveTo(r.x,r.y+r.sz*0.3,r.x+r.sz*2.2,r.y-w*r.sz*1.5);
     ctx.stroke();
   }
+  ctx.restore();
 }
 
 /* ---------- snowfall ---------- */
@@ -7026,19 +7268,23 @@ function drawCutFlakes(t,layer,openAmt){
     fl.x+=(fl.vx*(0.5+c.gust)+Math.sin(t*1.3+fl.ph)*3)*dtF;
     if(fl.y>CH+6){fl.y=-6;fl.x=Math.random()*CW;}
     if(fl.x<-8)fl.x+=CW+16;if(fl.x>CW+8)fl.x-=CW+16;
+    /* turning your head slides the falling snow across your view like anything
+       else, wrapped so there is never a bare strip at the edge you turn toward */
+    const fx=cutWrap(fl.x+c.yaw,CW+16)-c.yaw,fy=cutWrap(fl.y+c.pitch,CH+12);
     let warm=0;
     if(openAmt>0.02){
-      let dx=fl.x-c.gapC.x,dy=fl.y-c.gapC.y;
+      let dx=fx-c.gapC.x,dy=fy-c.gapC.y;
       warm=cutClamp(1-Math.sqrt(dx*dx+dy*dy)/(140*openAmt+40),0,1)*openAmt;
     }
     const r=Math.round(205+50*warm),g=Math.round(216+14*warm),b=Math.round(238-70*warm);
     ctx.fillStyle='rgba('+r+','+g+','+b+','+(fl.al*(0.8+0.4*warm)).toFixed(3)+')';
     if(layer===2&&c.gust>0.55){
-      ctx.fillRect(fl.x,fl.y,fl.sz,fl.sz);
-      ctx.fillRect(fl.x-fl.vx*0.045*c.gust,fl.y-fl.sp*0.03,fl.sz,fl.sz);
-    }else ctx.fillRect(fl.x,fl.y,fl.sz,fl.sz);
+      ctx.fillRect(fx,fy,fl.sz,fl.sz);
+      ctx.fillRect(fx-fl.vx*0.045*c.gust,fy-fl.sp*0.03,fl.sz,fl.sz);
+    }else ctx.fillRect(fx,fy,fl.sz,fl.sz);
   }
 }
+function cutWrap(v,span){return ((v+6)%span+span)%span-6;}
 
 /* ---------- breath and kicked-up snow ---------- */
 function drawCutBreath(t){
@@ -7060,7 +7306,7 @@ function drawCutPuffs(t){
     const e=(t-p.t0)/0.9;
     const a=Math.sin(Math.min(1,e)*Math.PI)*0.10;
     ctx.fillStyle='rgba(206,218,240,'+a.toFixed(3)+')';
-    ctx.beginPath();ctx.ellipse(p.x-e*16*(0.5+c.gust),p.y-e*9,p.r+e*13,p.r*0.6+e*7,0,0,6.29);ctx.fill();
+    ctx.beginPath();ctx.ellipse(p.x-e*16*(0.5+c.gust),p.y-e*9+c.pitch,p.r+e*13,p.r*0.6+e*7,0,0,6.29);ctx.fill();
   }
 }
 /* ---------- the manor ---------- */
@@ -7223,6 +7469,31 @@ function drawCutIcicles(cam,x0,x1,y,emerge,fog,n,seed){
   }
 }
 
+/* glazing bars and the stone round one window, in proportion at any distance */
+function cutSash(x0,y1,ww,wh,sc,fog,emerge){
+  const q=cutDetail(sc,6),b=Math.max(1,0.045*sc);
+  if(q>0.004){
+    ctx.save();ctx.globalAlpha=q;
+    ctx.fillStyle='rgba(5,4,3,'+(0.9*emerge).toFixed(3)+')';
+    ctx.fillRect(x0+ww/2-b/2,y1,b,wh);
+    ctx.fillRect(x0,y1+wh/2-b/2,ww,b);
+    ctx.restore();
+  }
+  const q2=cutDetail(sc,20);
+  if(q2>0.004){
+    ctx.save();ctx.globalAlpha=q2;
+    ctx.fillStyle='rgba(5,4,3,'+(0.9*emerge).toFixed(3)+')';
+    ctx.fillRect(x0,y1+wh*0.25-b*0.35,ww,b*0.7);ctx.fillRect(x0,y1+wh*0.75-b*0.35,ww,b*0.7);
+    const s=0.11*sc;
+    ctx.strokeStyle='rgba(20,25,35,'+((1-fog)*emerge).toFixed(3)+')';ctx.lineWidth=s;
+    ctx.strokeRect(x0-s/2,y1-s/2,ww+s,wh+s);
+    ctx.fillStyle='rgba(29,35,48,'+((1-fog)*emerge).toFixed(3)+')';
+    ctx.fillRect(x0-s*1.7,y1-s*2,ww+s*3.4,s*1.1);                      // lintel
+    ctx.fillRect(x0-s*1.7,y1+wh+s*0.2,ww+s*3.4,s*1.1);                 // sill
+    ctx.restore();
+  }
+}
+
 /* ---------- windows ---------- */
 function drawCutWindows(t,cam,flk,emerge,fog,sc){
   const c=cut,d=cam.d;
@@ -7231,7 +7502,7 @@ function drawCutWindows(t,cam,flk,emerge,fog,sc){
     if(x1<-300||x0>CW+300||y0<-400)continue;
     let litAmt=0;
     if(w.lit===1)litAmt=1;
-    if(w.lit===2)litAmt=t<CUT_SNUFF_T?1:Math.max(0,1-(t-CUT_SNUFF_T)/0.15);
+    if(w.lit===2)litAmt=1;      // stays on this path after it dies, so you are left looking at the same window
     if(w.lit===3){
       /* boarded: planks nailed across it, nothing behind them */
       ctx.fillStyle='rgba(2,3,5,'+emerge.toFixed(3)+')';
@@ -7251,56 +7522,70 @@ function drawCutWindows(t,cam,flk,emerge,fog,sc){
       continue;
     }
     if(litAmt>0){
-      /* the figure's window: yellow → red, red holds, red strobes twice, then black.
-         The colour is a single lerp rather than a red pass over the yellow, so once
-         it has turned it never flickers back to yellow — the dips go toward dark. */
+      /* the figure's window. The lamp level is cutLamp — it stutters, turns
+         red, gutters and dies — and the colour is a single lerp rather than a red
+         pass over the yellow, so once it has turned it never flickers back to
+         yellow: the dips all go toward dark. */
       let redMix=0,dim=1;
-      if(w.lit===2&&t>CUT_RED_T0){
-        const rp=cutClamp((t-CUT_RED_T0)/(CUT_SNUFF_T-CUT_RED_T0),0,1);
-        redMix=cutClamp(rp/0.20,0,1);                    // turn over the first ~0.3s
-        if(rp>0.62){
-          /* hard uneven strobe — snapped steps, not a sine: the glass cuts to black
-             and back in ~40-60ms a few times, then dies. A smooth pulse read as a
-             lava lamp; this reads as something knocking the lamp out.              */
-          const B=[1,0.04,1,0.03,0.9,0.05,1,0.03,0.75,0.02];
-          const b=(rp-0.62)/0.38;
-          dim=B[Math.min(B.length-1,Math.floor(b*B.length))];
-        }
-      }
+      if(w.lit===2){redMix=cutEase((t-CUT_RED_T0)/0.32);dim=cutLamp(t);}
       const lr=Math.round(210+(196-210)*redMix),lg=Math.round(140+(24-140)*redMix),lb=Math.round(50+(16-50)*redMix);
       const pr=Math.round(216+(198-216)*redMix),pg=Math.round(142+(26-142)*redMix),pb=Math.round(52+(18-52)*redMix);
+      const ww=x1-x0,wh=y0-y1,mx=(x0+x1)/2,my=(y0+y1)/2;
       let la=litAmt*flk*(1-fog*0.55)*emerge*dim;
-      let wg2=ctx.createRadialGradient((x0+x1)/2,(y0+y1)/2,1,(x0+x1)/2,(y0+y1)/2,(x1-x0)*2.6);
+      let wg2=ctx.createRadialGradient(mx,my,1,mx,my,ww*2.6);
       wg2.addColorStop(0,'rgba('+lr+','+lg+','+lb+','+(la*0.5).toFixed(3)+')');
       wg2.addColorStop(1,'rgba('+lr+','+lg+','+lb+',0)');
-      ctx.fillStyle=wg2;ctx.fillRect((x0+x1)/2-(x1-x0)*2.6,(y0+y1)/2-(x1-x0)*2.6,(x1-x0)*5.2,(x1-x0)*5.2);
+      ctx.fillStyle=wg2;ctx.fillRect(mx-ww*2.6,my-ww*2.6,ww*5.2,ww*5.2);
+      /* black glass first, so a dip shows a dark window and not the wall */
+      ctx.fillStyle='rgba(3,4,7,'+emerge.toFixed(3)+')';ctx.fillRect(x0,y1,ww,wh);
       ctx.fillStyle='rgba('+pr+','+pg+','+pb+','+(la*0.92).toFixed(3)+')';
-      ctx.fillRect(x0,y1,x1-x0,y0-y1);
-      /* the figure at the glass — head, shoulders, and one hand laid flat on it */
-      if(w.lit===2&&t>CUT_FIG_T0&&t<CUT_FIG_T1){
-        let fe=cutEase((t-CUT_FIG_T0)/0.45);
-        let fw=(x1-x0)*0.42,fh=(y0-y1)*0.74;
-        let fx=x0+(x1-x0)*(0.06+0.26*fe),fy=y0-fh;
-        ctx.fillStyle='rgba(8,5,3,'+(0.94*emerge).toFixed(3)+')';
-        ctx.fillRect(fx,fy+fh*0.26,fw,fh*0.74);
-        ctx.beginPath();ctx.arc(fx+fw/2,fy+fh*0.24,fw*0.48,0,6.29);ctx.fill();
-        const qh=cutDetail(sc,15);
-        if(qh>0.004&&t>CUT_FIG_T0+0.7){
-          const ha=cutEase((t-CUT_FIG_T0-0.7)/0.5);
-          ctx.save();ctx.globalAlpha=qh;
-          ctx.fillRect(fx+fw*0.86,fy+fh*(0.40-0.06*ha),fw*0.30,fh*0.20);
-          ctx.restore();
-        }
-      }
-      /* mullions */
-      {const q=cutDetail(sc,6);
+      ctx.fillRect(x0,y1,ww,wh);
+      /* close to, the lamp is low in the room: hot at the sill, going off up the
+         glass, with the drawn-back curtains either side of it */
+      {const q=cutDetail(sc,20);
       if(q>0.004){
         ctx.save();ctx.globalAlpha=q;
-        ctx.fillStyle='rgba(5,4,3,'+(0.85*emerge).toFixed(3)+')';
-        ctx.fillRect((x0+x1)/2-0.5,y1,1,y0-y1);
-        ctx.fillRect(x0,(y0+y1)/2-0.5,x1-x0,1);
+        const lg2=ctx.createLinearGradient(0,y1,0,y0);
+        lg2.addColorStop(0,'rgba(12,4,3,'+(0.55*emerge).toFixed(3)+')');lg2.addColorStop(0.6,'rgba(12,4,3,0)');
+        lg2.addColorStop(1,'rgba(255,'+Math.round(214-120*redMix)+','+Math.round(140-80*redMix)+','+(0.42*la).toFixed(3)+')');
+        ctx.fillStyle=lg2;ctx.fillRect(x0,y1,ww,wh);
+        ctx.fillStyle='rgba('+Math.round(5+21*la)+','+Math.round(5+3*la)+',6,'+(0.72*emerge).toFixed(3)+')';
+        for(const s of[0,1]){
+          const e0=s?x1:x0,k=s?-1:1;
+          ctx.beginPath();ctx.moveTo(e0,y1);ctx.lineTo(e0+k*ww*0.20,y1);
+          ctx.quadraticCurveTo(e0+k*ww*0.20,y1+wh*0.55,e0+k*ww*0.10,y1+wh*0.66);
+          ctx.lineTo(e0+k*ww*0.13,y0);ctx.lineTo(e0,y0);ctx.fill();
+        }
         ctx.restore();
       }}
+      /* the figure at the glass — head, shoulders, and one hand laid flat on it */
+      if(w.lit===2&&t>CUT_FIG_T0){
+        let fe=cutEase((t-CUT_FIG_T0)/0.6);
+        let fw=ww*0.54,fh=wh*0.74;
+        let fx=x0+ww*(-0.10+0.33*fe),fy=y0-fh,fm=fx+fw/2,hr=fw*0.27;
+        ctx.save();ctx.beginPath();ctx.rect(x0,y1,ww,wh);ctx.clip();
+        ctx.fillStyle='rgba(8,5,3,'+(0.96*emerge*fe).toFixed(3)+')';
+        ctx.beginPath();
+        const sw2=fw*0.50,sy=fy+fh*0.36;
+        ctx.moveTo(fm-sw2*0.92,y0);ctx.lineTo(fm-sw2,sy+fh*0.06);
+        ctx.quadraticCurveTo(fm-sw2,sy-fh*0.02,fm-hr*0.5,fy+fh*0.285);          // shoulder up to the neck
+        ctx.lineTo(fm-hr*0.42,fy+fh*0.18);ctx.lineTo(fm+hr*0.42,fy+fh*0.18);ctx.lineTo(fm+hr*0.5,fy+fh*0.285);
+        ctx.quadraticCurveTo(fm+sw2,sy-fh*0.02,fm+sw2,sy+fh*0.06);ctx.lineTo(fm+sw2*0.92,y0);
+        ctx.fill();
+        ctx.beginPath();ctx.ellipse(fm,fy+fh*0.165,hr,hr*1.25,0,0,6.29);ctx.fill();
+        const qh=cutDetail(sc,15),ha=cutEase((t-CUT_FIG_T0-0.9)/0.6);
+        if(qh*ha>0.004){
+          ctx.globalAlpha=qh*ha;
+          const px=fx+fw*1.10,py=fy+fh*(0.47-0.05*ha),hs=ww*0.085;
+          ctx.beginPath();ctx.ellipse(px,py,hs*0.8,hs,0,0,6.29);ctx.fill();
+          ctx.lineCap='round';ctx.strokeStyle='rgba(8,5,3,0.96)';ctx.lineWidth=Math.max(0.8,hs*0.42);
+          for(let k=0;k<4;k++){const fa=-0.42+k*0.28;
+            ctx.beginPath();ctx.moveTo(px+Math.sin(fa)*hs*0.7,py-Math.cos(fa)*hs*0.7);
+            ctx.lineTo(px+Math.sin(fa)*hs*2.1,py-Math.cos(fa)*hs*2.1);ctx.stroke();}
+        }
+        ctx.restore();
+      }
+      cutSash(x0,y1,ww,wh,sc,fog,emerge);
     }else{
       ctx.fillStyle='rgba('+Math.round(2+(20-2)*fog)+','+Math.round(3+(28-3)*fog)+','+Math.round(5+(42-5)*fog)+','+emerge.toFixed(3)+')';
       if(w.arch){
@@ -7400,9 +7685,10 @@ function cutLeafTop(u){
   const s=-CUT_ARCH_R+CUT_DOOR_W*u,r2=CUT_ARCH_R*CUT_ARCH_R-s*s;
   return CUT_ARCH_Y+(r2>0?Math.sqrt(r2):0);
 }
-function cutLeafPt(u,y,th,d,cam){
-  const rel=Math.max(CUT_LEAF_NEAR,cutLeafRel(u,th,d));
-  return {x:cam.px(cutLeafX(u,th),rel),y:cam.py(y,rel),rel:rel};
+function cutLeafPt(u,y,th,d,cam,o){
+  o=o||0;                                  // metres proud of the outer face; negative is into the wood
+  const rel=Math.max(CUT_LEAF_NEAR,cutLeafRel(u,th,d)-o*Math.cos(th));
+  return {x:cam.px(cutLeafX(u,th)-o*Math.sin(th),rel),y:cam.py(y,rel),rel:rel};
 }
 /* > 0 means the hall side of the leaf is the side facing us — the door has
    swung past the eye and we are looking at its back, which is the 'glowing
@@ -7461,6 +7747,7 @@ function drawCutDoorway(t,cam,flk,flk2,emerge,fog,sc,openAmt,th,pullP){
   ctx.lineTo(archR+off,PY(0.5));ctx.stroke();
   /* the leaf, in front of the stone because that is where it physically is */
   drawCutLeaf(t,cam,emerge,fog,sc,openAmt,th,pullP,flk);
+  drawCutChips(cam,openAmt);
   /* no keystone, no snow ledge, no lamp bracket — see the note over drawCutPorch */
   /* Where the opening actually is on screen, for the spill and the flood.
      This is the CENTROID of the lit gap, and it has to be continuous: the
@@ -7541,14 +7828,13 @@ function drawCutHall(t,cam,archPath,emerge,flk,openAmt,th){
 function aRSafe(){return CUT_ARCH_R+0.4;}
 
 /* ---------- the leaf: paint ----------
-   Drawn as vertical strips in leaf space. Each strip carries its own depth, so
-   the planks foreshorten toward the hinge exactly as they should, and each
-   strip decides for itself whether we are looking at its outer face or (if a
-   retune ever pushes the swing past the eye) its lit back. */
+   Everything is placed in (u, y, o) — along the door, up it, and proud of it —
+   and projected at its own depth, so the boards foreshorten toward the hinge
+   and the ironwork stands off the wood. */
+const CUT_LEAF_T=0.10;                      // how thick the door is
 function drawCutLeaf(t,cam,emerge,fog,sc,openAmt,th,pullP,flk){
   const c=cut,d=cam.d;
   const uMax=cutLeafUMax(th,d);
-  const N=20;
   /* Once you are walking through it the camera passes the latch edge and the
      leaf goes edge-on, as an outward door standing in a doorway you are
      stepping past genuinely does — a 16 px dark streak up the middle of the
@@ -7556,102 +7842,139 @@ function drawCutLeaf(t,cam,emerge,fog,sc,openAmt,th,pullP,flk){
      with it rather than surviving as a smear across the light. */
   const gone=cutEase(cutClamp((t-CUT_T.FLOOD)/0.55,0,1));
   if(gone>=0.995)return;
+  const P=(u,y,o)=>cutLeafPt(u*uMax,y,th,d,cam,o);
+  const poly=(pts)=>{ctx.beginPath();pts.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));ctx.closePath();};
+  const A=(a)=>(a*emerge).toFixed(3);
   ctx.save();
   if(gone>0)ctx.globalAlpha=1-gone;
-  /* the free edge, and the thin slab of the door's own thickness beside it */
-  const edge=cutLeafPt(uMax,1.9,th,d,cam);
-  /* --- faces --- */
-  for(let i=0;i<N;i++){
-    const ua=uMax*i/N,ub=uMax*(i+1)/N,um=(ua+ub)*0.5;
-    const pA=cutLeafPt(ua,cutLeafTop(ua),th,d,cam),pB=cutLeafPt(ub,cutLeafTop(ub),th,d,cam);
-    const qA=cutLeafPt(ua,0.5,th,d,cam),qB=cutLeafPt(ub,0.5,th,d,cam);
-    if(!isFinite(pA.x)||!isFinite(pB.x)||!isFinite(qA.y))continue;
-    /* There is no lantern on this porch any more, so the only things on the
-       outer face are what moonlight is left — the nearer a strip is to the
-       latch edge the more of it it catches — and, once the door is off the
-       jamb, the light coming out past it and washing back onto its lower
-       half. As the leaf turns the face rakes away from both and goes to
-       silhouette, which is what makes it read as a heavy door rather than a
-       painted panel. */
-    const rake=0.30+0.55*um;
-    const turn=Math.cos(th)*0.62+0.38;
-    const bounce=openAmt*(1-um*0.6)*0.72;
-    let r=Math.round((13+22*rake)*turn+44*bounce),
-        g=Math.round((11+16*rake)*turn+24*bounce),
-        b=Math.round((10+11*rake)*turn+9*bounce);
-    ctx.fillStyle='rgba('+r+','+g+','+b+','+emerge.toFixed(3)+')';
-    ctx.beginPath();
-    ctx.moveTo(pA.x,pA.y);ctx.lineTo(pB.x,pB.y);ctx.lineTo(qB.x,qB.y);ctx.lineTo(qA.x,qA.y);
-    ctx.closePath();ctx.fill();
+  const base=ctx.globalAlpha;
+  /* --- the edge of the door ---
+     It is four inches of oak, and as it comes round you see the end of it, lit
+     square on by whatever is behind it. This is most of what makes the thing
+     read as heavy. Hidden until the edge actually turns into view. */
+  if((cam.cx-cutLeafX(uMax,th))*Math.cos(th)+cutLeafRel(uMax,th,d)*Math.sin(th)>0){
+    const yT=cutLeafTop(uMax),a=P(1,yT),b=P(1,yT,-CUT_LEAF_T),e=P(1,0.5,-CUT_LEAF_T),f=P(1,0.5);
+    poly([a,b,e,f]);
+    const lit=cutEase(cutClamp(openAmt*2.5,0,1))*flk;
+    const eg=ctx.createLinearGradient(a.x,0,b.x+0.01,0);
+    eg.addColorStop(0,'rgba('+Math.round(34+96*lit)+','+Math.round(25+56*lit)+','+Math.round(18+20*lit)+','+A(1)+')');
+    eg.addColorStop(1,'rgba('+Math.round(40+196*lit)+','+Math.round(28+146*lit)+','+Math.round(18+84*lit)+','+A(1)+')');
+    ctx.fillStyle=eg;ctx.fill();
+    /* the lock plate let into it */
+    if(b.x-a.x>3){
+      const m0=P(1,2.06,-0.03),m1=P(1,2.06,-0.07),m2=P(1,1.78,-0.07),m3=P(1,1.78,-0.03);
+      poly([m0,m1,m2,m3]);ctx.fillStyle='rgba(30,24,22,'+A(0.8)+')';ctx.fill();
+    }
   }
-  /* --- plank seams --- */
+  /* --- the outer face ---
+     One outline, clipped, with the boards painted across it. It used to be
+     twenty separate quads, and with the light behind them every join between
+     two of them let a hairline of it through. */
+  const top=[];
+  for(let i=0;i<=36;i++){const u=(1-Math.cos(Math.PI*i/36))/2;top.push(P(u,cutLeafTop(u*uMax)));}   // fine at the ends, where the arch is steep
+  poly([...top,P(1,0.5),P(0,0.5)]);
+  const turn=Math.cos(th)*0.62+0.38;
+  ctx.fillStyle='rgba('+Math.round(20*turn)+','+Math.round(16*turn)+','+Math.round(13*turn)+','+A(1)+')';ctx.fill();
+  ctx.save();ctx.clip();
+  const BOARDS=7,yTop=CUT_ARCH_Y+CUT_ARCH_R+0.05;
+  for(let i=0;i<BOARDS;i++){
+    const ua=i/BOARDS,ub=(i+1)/BOARDS,um=(ua+ub)*0.5,r0=cutRand(i*31+9);
+    /* moonlight rakes across toward the latch side; once the door is off the
+       jamb the light coming past it washes back over the face, and as the leaf
+       turns away the whole of it goes toward silhouette */
+    const rake=(0.30+0.55*um)*(0.84+0.32*r0),bounce=openAmt*(1-um*0.6)*0.42;
+    const R=(15+24*rake)*turn+44*bounce,G=(12.5+17*rake)*turn+25*bounce,B=(11+12*rake)*turn+10*bounce;
+    const a=P(ua,yTop),b=P(ub,yTop),e=P(ub,0.5),f=P(ua,0.5);
+    const g=ctx.createLinearGradient(0,P(um,3.9).y,0,P(um,0.5).y);
+    const col=(k)=>'rgba('+Math.round(R*k)+','+Math.round(G*k)+','+Math.round(B*k)+','+A(1)+')';
+    g.addColorStop(0,col(0.72));g.addColorStop(0.45,col(1.12));g.addColorStop(1,col(0.80));
+    ctx.fillStyle=g;poly([{x:a.x-0.6,y:a.y},{x:b.x+0.6,y:b.y},{x:e.x+0.6,y:e.y},{x:f.x-0.6,y:f.y}]);ctx.fill();
+    /* grain, and a lit arris down one side of each board */
+    const q=cutDetail(sc,60);
+    if(q>0.004){
+      ctx.globalAlpha=base*q;ctx.lineWidth=1;
+      for(let k=0;k<3;k++){
+        const r=cutRand(i*17+k*7+2),u=ua+(0.2+0.6*r)/BOARDS,y0=0.5+cutRand(i*5+k*3)*1.6,y1=y0+0.8+r*1.4;
+        const m=P(u+(r-0.5)*0.03,(y0+y1)/2),p0=P(u,y0),p1=P(u,y1);
+        ctx.strokeStyle='rgba(4,3,3,'+A(0.42)+')';
+        ctx.beginPath();ctx.moveTo(p0.x,p0.y);ctx.quadraticCurveTo(m.x,m.y,p1.x,p1.y);ctx.stroke();
+      }
+      const h0=P(ua+0.012,yTop),h1=P(ua+0.012,0.5);
+      ctx.strokeStyle='rgba(92,82,76,'+A(0.20*turn)+')';ctx.beginPath();ctx.moveTo(h0.x,h0.y);ctx.lineTo(h1.x,h1.y);ctx.stroke();
+      ctx.globalAlpha=base;
+    }
+  }
+  /* --- board seams --- */
   {const q=cutDetail(sc,11);
   if(q>0.004){
-    ctx.save();ctx.globalAlpha=q;
-    ctx.strokeStyle='rgba(3,3,4,'+(0.85*emerge).toFixed(3)+')';
-    for(let k=1;k<7;k++){
-      const u=uMax*k/7;
-      const a=cutLeafPt(u,cutLeafTop(u)-0.06,th,d,cam),b=cutLeafPt(u,0.52,th,d,cam);
-      ctx.lineWidth=Math.max(1,0.022*cam.sc(a.rel));
+    ctx.globalAlpha=base*q;ctx.strokeStyle='rgba(3,3,4,'+A(0.9)+')';
+    for(let k=1;k<BOARDS;k++){
+      const a=P(k/BOARDS,yTop),b=P(k/BOARDS,0.5);
+      ctx.lineWidth=Math.max(1,0.020*cam.sc(a.rel));
       ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();
     }
-    ctx.restore();
+    ctx.globalAlpha=base;
   }}
-  /* --- iron banding and studs, on the outer face only --- */
-  {const q=cutDetail(sc,12);
+  /* --- frost creeping up from the step --- */
+  {const q=cutDetail(sc,22);
   if(q>0.004){
-    ctx.save();ctx.globalAlpha=q;
+    ctx.globalAlpha=base*q;
+    const a=P(0.5,1.15).y,b=P(0.5,0.5).y,fg=ctx.createLinearGradient(0,a,0,b);
+    fg.addColorStop(0,'rgba(150,170,200,0)');fg.addColorStop(1,'rgba(150,170,200,'+A(0.20*(1-openAmt*0.6))+')');
+    ctx.fillStyle=fg;poly([P(0,1.15),P(1,1.15),P(1,0.4),P(0,0.4)]);ctx.fill();
+    ctx.globalAlpha=base;
+  }}
+  ctx.restore();     // the outline
+  /* --- strap hinges, studs --- */
+  {const q=cutDetail(sc,12);
+  if(q>0.004&&cutLeafFacing(uMax*0.5,th,d,cam.cx)<=0){
+    ctx.globalAlpha=base*q;
     for(const by of[1.35,2.75]){
-      ctx.strokeStyle='rgba(26,26,30,'+emerge.toFixed(3)+')';
-      let started=false;
-      ctx.beginPath();
-      for(let k=0;k<=10;k++){
-        const u=uMax*k/10;
-        if(cutLeafFacing(u,th,d,cam.cx)>0)continue;         // that stretch has turned away
-        const p=cutLeafPt(u,by,th,d,cam);
-        if(!started){ctx.moveTo(p.x,p.y);started=true;ctx.lineWidth=Math.max(1,0.055*cam.sc(p.rel));}
-        else ctx.lineTo(p.x,p.y);
-      }
-      if(started)ctx.stroke();
-      ctx.fillStyle='rgba(38,40,48,'+emerge.toFixed(3)+')';
-      for(let k=0;k<=6;k++){
-        const u=uMax*(0.06+0.88*k/6);
-        if(cutLeafFacing(u,th,d,cam.cx)>0)continue;
-        const p=cutLeafPt(u,by,th,d,cam),s2=cam.sc(p.rel);
-        const w=Math.max(2,0.045*s2);
-        ctx.fillRect(p.x-w*0.5,p.y-w*0.5,w,w);
+      /* heavy at the hinge, tapering out to a point short of the latch edge */
+      const o=0.025,up=[],dn=[];
+      for(const[u,h]of[[0.01,0.085],[0.55,0.062],[0.84,0.050],[0.875,0.075],[0.94,0]]){up.push(P(u,by+h,o));dn.unshift(P(u,by-h,o));}
+      poly([...up,...dn]);
+      ctx.fillStyle='rgba('+Math.round(27+34*openAmt)+','+Math.round(28+20*openAmt)+','+Math.round(34+4*openAmt)+','+A(1)+')';ctx.fill();
+      ctx.strokeStyle='rgba(92,100,122,'+A(0.42*turn)+')';ctx.lineWidth=1;
+      ctx.beginPath();up.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));ctx.stroke();
+      ctx.strokeStyle='rgba(2,2,3,'+A(0.7)+')';
+      ctx.beginPath();dn.forEach((p,i)=>i?ctx.lineTo(p.x,p.y+0.7):ctx.moveTo(p.x,p.y+0.7));ctx.stroke();
+      for(let k=0;k<6;k++){
+        const p=P(0.07+k*0.148,by,o+0.01),r=Math.max(1,0.026*cam.sc(p.rel)),sq=Math.max(0.35,Math.cos(th));
+        ctx.fillStyle='rgba(8,8,11,'+A(0.9)+')';ctx.beginPath();ctx.ellipse(p.x+0.5,p.y+0.8,r*sq,r,0,0,6.29);ctx.fill();
+        ctx.fillStyle='rgba(66,71,86,'+A(1)+')';ctx.beginPath();ctx.ellipse(p.x,p.y,r*0.85*sq,r*0.85,0,0,6.29);ctx.fill();
       }
     }
-    ctx.restore();
+    ctx.globalAlpha=base;
   }}
-  /* No wreath, no ribbon. Planks, two bands, studs and the ring is the whole
-     door — see the note over drawCutPorch. */
-  /* --- the ring, riding the leaf --- */
+  /* --- the ring ---
+     Hung from a boss, in leaf space with real depth: it lies flat on the wood
+     until you take hold of it, comes up off the door as you pull, and swings
+     back and knocks when you let it go. */
   {
-    const p=cutLeafPt(CUT_RING_U*uMax,CUT_RING_Y,th,d,cam),s2=cam.sc(p.rel);
-    const rr=cutClamp(0.13*s2,2,34);
-    c.ringS={x:p.x,y:p.y,r:rr};
+    const RR=0.13,lift=cutRingLift(t),yP=CUT_RING_Y+RR;
+    const at=(a,rad)=>{const v=RR-rad*Math.cos(a);
+      return P(CUT_RING_U+rad*Math.sin(a)/CUT_DOOR_W,yP-v*Math.cos(lift),0.035+v*Math.sin(lift));};
+    const mid=at(0,0),grip=at(Math.PI,RR);
+    c.ringS={x:mid.x,y:mid.y,r:cutClamp(RR*cam.sc(mid.rel),2,40)};
+    c.gripS={x:grip.x,y:grip.y,w:cam.sc(grip.rel)};
     const q=cutDetail(sc,10);
     if(q>0.004&&cutLeafFacing(CUT_RING_U*uMax,th,d,cam.cx)<=0.12){
-      const squash=Math.max(0.10,Math.cos(th));
-      ctx.save();ctx.globalAlpha=q;
-      ctx.fillStyle='rgba(30,32,40,'+emerge.toFixed(3)+')';
-      ctx.fillRect(p.x-rr*0.7*squash,p.y-rr*1.5,rr*1.4*squash,rr*1.0);
-      ctx.strokeStyle='rgba(44,47,58,'+emerge.toFixed(3)+')';ctx.lineWidth=Math.max(1.5,rr*0.32);
-      ctx.beginPath();ctx.ellipse(p.x,p.y,rr*squash,rr,0,0,6.29);ctx.stroke();
-      ctx.strokeStyle='rgba(96,104,128,'+((0.34+0.42*openAmt)*emerge).toFixed(3)+')';ctx.lineWidth=1;
-      ctx.beginPath();ctx.ellipse(p.x,p.y,rr*squash,rr,0,-2.4,-1.1);ctx.stroke();
-      ctx.restore();
+      ctx.globalAlpha=base*q;
+      const disc=(rad,o)=>{const pts=[];for(let k=0;k<20;k++){const a=k*Math.PI/10;
+        pts.push(P(CUT_RING_U+rad*Math.sin(a)/CUT_DOOR_W,yP+rad*1.25*Math.cos(a),o));}poly(pts);};
+      disc(0.085,0.01);ctx.fillStyle='rgba(27,29,37,'+A(1)+')';ctx.fill();
+      ctx.strokeStyle='rgba(74,80,98,'+A(0.8)+')';ctx.lineWidth=1;ctx.stroke();
+      const loop=()=>{ctx.beginPath();for(let k=0;k<=32;k++){const p=at(k*Math.PI/16,RR);k?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y);}};
+      const lw=Math.max(1.5,0.036*cam.sc(mid.rel));
+      ctx.lineJoin='round';
+      loop();ctx.strokeStyle='rgba(6,6,9,'+A(0.85)+')';ctx.lineWidth=lw+1.6;ctx.stroke();
+      loop();ctx.strokeStyle='rgba('+Math.round(62+40*openAmt)+','+Math.round(66+20*openAmt)+','+Math.round(80-6*openAmt)+','+A(1)+')';ctx.lineWidth=lw;ctx.stroke();
+      ctx.beginPath();for(let k=0;k<=8;k++){const p=at(Math.PI*(1.15+k*0.075),RR);k?ctx.lineTo(p.x-lw*0.2,p.y-lw*0.2):ctx.moveTo(p.x-lw*0.2,p.y-lw*0.2);}
+      ctx.strokeStyle='rgba(140,150,176,'+A(0.55+0.3*openAmt)+')';ctx.lineWidth=Math.max(0.8,lw*0.3);ctx.stroke();
+      disc(0.034,0.05);ctx.fillStyle='rgba(58,62,76,'+A(1)+')';ctx.fill();
+      ctx.globalAlpha=base;
     }
-  }
-  /* --- the warm rim licking the swinging edge ---
-     The one warm thing on the leaf, and what keeps its silhouette legible
-     against the light coming out past it. */
-  if(th>0.02){
-    const eTop=cutLeafPt(uMax,cutLeafTop(uMax),th,d,cam),eBot=cutLeafPt(uMax,0.5,th,d,cam);
-    ctx.strokeStyle='rgba(255,186,96,'+((0.30+0.55*openAmt)*emerge).toFixed(3)+')';
-    ctx.lineWidth=Math.max(1,0.028*cam.sc(edge.rel));
-    ctx.beginPath();ctx.moveTo(eTop.x,eTop.y);ctx.lineTo(eBot.x,eBot.y);ctx.stroke();
   }
   /* --- light under the door ---
      There all along, and it is the only thing you get before the leaf moves.
@@ -7659,89 +7982,181 @@ function drawCutLeaf(t,cam,emerge,fog,sc,openAmt,th,pullP,flk){
      way through the swing the opening is doing this job. */
   {const q=cutDetail(sc,9);
   if(q>0.004){
-    ctx.save();ctx.globalAlpha=q;
+    ctx.globalAlpha=base*q;
     const fade=1-cutClamp(pullP/0.2,0,1);
     if(fade>0.01){
-      const a=cutLeafPt(0.06,0.5,th,d,cam),b=cutLeafPt(0.94*uMax,0.5,th,d,cam);
-      ctx.strokeStyle='rgba(255,180,80,'+(0.34*flk*emerge*fade).toFixed(3)+')';
+      const a=P(0.06,0.5),b=P(0.94,0.5);
+      ctx.strokeStyle='rgba(255,180,80,'+A(0.34*flk*fade)+')';
       ctx.lineWidth=Math.max(1,0.035*sc);
       ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();
     }
     /* and the blade of it down the latch edge as the latch lets go */
-    const blade=cutBump(t,CUT_T.PULL-0.16,CUT_T.PULL+0.55,0.3);
+    const blade=cutBump(t,CUT_T.PULL-0.10,CUT_T.PULL+0.9,0.3);
     if(blade>0.01){
-      const a=cutLeafPt(uMax,cutLeafTop(uMax)-0.1,th,d,cam),b=cutLeafPt(uMax,0.55,th,d,cam);
-      ctx.strokeStyle='rgba(255,196,110,'+(0.5*blade*emerge).toFixed(3)+')';ctx.lineWidth=1.4;
-      ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();
+      const a=P(1,cutLeafTop(uMax)),b=P(1,0.52);
+      for(const[w,al]of[[5,0.13],[1.4,0.62]]){
+        ctx.strokeStyle='rgba(255,196,110,'+A(al*blade)+')';ctx.lineWidth=w;
+        ctx.beginPath();ctx.moveTo(a.x,a.y);ctx.lineTo(b.x,b.y);ctx.stroke();
+      }
     }
-    ctx.restore();
   }}
   ctx.restore();
 }
+/* how far the ring is lifted off the door, radians */
+function cutRingLift(t){
+  if(t<CUT_RELEASE)return 0.30*cutEase((t-CUT_T.GRAB)/0.2)+0.62*cutEase((t-CUT_T.HEAVE)/0.28);
+  const e=t-CUT_RELEASE;
+  return Math.abs(0.92*Math.exp(-3.4*e)*Math.cos(6.5*e));      // drops, and knocks twice
+}
+/* rime coming off the frame */
+function drawCutChips(cam,openAmt){
+  for(const p of cut.chips){
+    const rel=cam.d-p.z;
+    if(rel<0.4)continue;
+    const s=Math.max(1,p.sz*cam.sc(rel)),a=0.75*cutClamp(p.life/0.5,0,1);
+    ctx.fillStyle='rgba('+Math.round(196+58*openAmt)+','+Math.round(210+10*openAmt)+','+Math.round(234-60*openAmt)+','+a.toFixed(3)+')';
+    ctx.fillRect(cam.px(p.x,rel),cam.py(p.y,rel),s,s);
+  }
+}
 
-/* ---------- the reaching arm ---------- */
+/* ---------- the reaching arm ----------
+   Your right arm, seen from behind it: back of the hand toward you, fingers
+   away. It is drawn in the hand's own frame — x across the knuckles with the
+   thumb at -x, y back toward the wrist, one unit = the width of the palm — so
+   one drawing does the open reach, the grip and the let-go, with `curl` the
+   only thing that changes between them. The sleeve is a tapered tube from the
+   wrist back to an elbow below the frame. */
 function drawCutArm(t,pullP,openAmt,heaveP){
   const c=cut;
-  if(t<CUT_T.REACH||!c.ringS)return;
-  const reachP=cutEase((t-CUT_T.REACH)/(CUT_T.GRAB-CUT_T.REACH));
-  const releaseT=CUT_T.PULL+(CUT_T.OPEN-CUT_T.PULL)*0.62;
-  const retractP=cutEase((t-releaseT)/0.34);
-  if(retractP>=1)return;
-  const home={x:CW*0.88,y:CH+46};
-  let hand={x:c.ringS.x,y:c.ringS.y};
-  if(reachP<1){
-    hand={x:home.x+(c.ringS.x-home.x)*reachP,y:home.y+(c.ringS.y-home.y)*reachP-Math.sin(reachP*Math.PI)*24};
+  if(t<CUT_T.REACH||!c.gripS)return;
+  const reach=cutEase5(cutClamp((t-CUT_T.REACH)/(CUT_T.GRAB-CUT_T.REACH),0,1));
+  /* fingers open first, then the hand comes away */
+  const drop=cutClamp((t-CUT_RELEASE-0.10)/0.62,0,1),away=drop*drop*(1.6-0.6*drop);
+  if(away>=1)return;
+  const home={x:CW*0.70,y:CH+58};
+  /* where the palm has to be for the fingers to close round the bottom of the
+     ring. W, the palm's width on screen, rides on the ring's own depth. */
+  const W=cutClamp(c.gripS.w*0.205,15,38);
+  const hold={x:c.gripS.x+W*0.10,y:c.gripS.y+W*0.12};
+  let hx=cutLerp(home.x,hold.x,reach),hy=cutLerp(home.y,hold.y,Math.pow(reach,0.86));
+  hx=cutLerp(hx,home.x+30,away);hy=cutLerp(hy,home.y,away);
+  /* cold hands: a shiver, gone while they are holding on to something */
+  const held=cutEase((t-CUT_T.GRAB+0.05)/0.15)*(1-cutEase((t-CUT_RELEASE)/0.2));
+  hx+=Math.sin(t*23)*0.45*(1-held);hy+=Math.sin(t*19+1)*0.4*(1-held);
+  /* opens on the way in, closes over the last of it */
+  const curl=cutClamp(0.42-0.30*cutBump(t,CUT_T.REACH+0.15,CUT_T.GRAB+0.10,0.4)
+    +0.58*cutEase((t-CUT_T.GRAB+0.16)/0.24)-0.62*cutEase((t-CUT_RELEASE+0.04)/0.24),0,1);
+  /* the load going through it: elbow drawn back and down, sleeve pulled straight */
+  const taut=Math.max(heaveP,cutBump(t,CUT_T.PULL-0.18,CUT_RELEASE+0.15,0.22));
+  const elbow={x:hx*0.42+CW*0.435+16*taut,y:CH+92+10*taut};
+  const wrA=Math.atan2(elbow.x-hx,elbow.y-hy);              // 0 = straight up the frame
+  const hand=-wrA*0.62-0.05*taut;                           // the wrist takes up the rest
+  const warm=cutEase(cutClamp(openAmt*1.5,0,1));
+  const ca=Math.cos(hand),sa=Math.sin(hand);
+  const at=(x,y)=>({x:hx+(x*ca-y*sa)*W,y:hy+(x*sa+y*ca)*W});
+  ctx.save();ctx.lineCap='round';ctx.lineJoin='round';
+
+  /* --- sleeve --- */
+  const wr=at(0.05,1.02),N=14,L=[],R=[],M=[];
+  const dx=elbow.x-wr.x,dy=elbow.y-wr.y,len=Math.hypot(dx,dy)||1,nx=dy/len,ny=-dx/len;   // n points up-right, the lit side
+  const sag=(1-taut)*W*0.42;
+  for(let i=0;i<=N;i++){
+    const s=i/N,b=Math.sin(s*Math.PI)*sag;
+    const w=W*(0.47+0.98*Math.pow(s,0.85))+(i>0&&i<N?Math.sin(s*21+1)*W*0.022*(1.3-taut):0);
+    const x=wr.x+dx*s-nx*b,y=wr.y+dy*s-ny*b;
+    M.push({x,y,w});R.push({x:x+nx*w,y:y+ny*w});L.unshift({x:x-nx*w,y:y-ny*w});
   }
-  if(retractP>0){
-    hand={x:hand.x+(home.x-hand.x)*retractP,y:hand.y+(home.y-hand.y)*retractP};
+  const path=(a)=>{ctx.beginPath();a.forEach((p,i)=>i?ctx.lineTo(p.x,p.y):ctx.moveTo(p.x,p.y));};
+  path([...R,...L]);ctx.closePath();
+  const mw=M[N>>1],gs=ctx.createLinearGradient(mw.x-nx*mw.w*1.15,mw.y-ny*mw.w*1.15,mw.x+nx*mw.w*1.15,mw.y+ny*mw.w*1.15);
+  const wc=(r,g,b,k)=>'rgb('+Math.round(r+r*k*1.1*warm)+','+Math.round(g+g*k*0.5*warm)+','+Math.round(b-b*k*0.2*warm)+')';
+  gs.addColorStop(0,'rgb(9,9,13)');gs.addColorStop(0.42,wc(24,25,33,0.3));gs.addColorStop(0.74,wc(40,43,55,0.6));gs.addColorStop(1,wc(21,22,30,1));
+  ctx.fillStyle=gs;ctx.fill();
+  ctx.save();ctx.clip();
+  /* folds, bunched at the inside of the elbow and running out toward the wrist */
+  for(let k=0;k<7;k++){
+    const i=2+k*1.55,m=M[Math.min(N,i|0)],r=cutRand(k*13+4),sd=k%2?1:-1,q=m.w*(0.75+0.5*r);
+    const fx=m.x+nx*sd*m.w,fy=m.y+ny*sd*m.w,ex=m.x+nx*sd*m.w*(0.45-0.6*r)+dx/len*q,ey=m.y+ny*sd*m.w*(0.45-0.6*r)+dy/len*q;
+    const qx=m.x+nx*sd*m.w*0.4+dx/len*q*0.15,qy=m.y+ny*sd*m.w*0.4+dy/len*q*0.15;
+    ctx.strokeStyle='rgba(4,4,7,0.34)';ctx.lineWidth=W*(0.07+0.07*r);
+    ctx.beginPath();ctx.moveTo(fx,fy);ctx.quadraticCurveTo(qx,qy,ex,ey);ctx.stroke();
+    ctx.strokeStyle='rgba(84,88,106,0.12)';ctx.lineWidth=W*0.05;
+    ctx.beginPath();ctx.moveTo(fx-dx/len*W*0.09,fy-dy/len*W*0.09);ctx.quadraticCurveTo(qx-dx/len*W*0.09,qy-dy/len*W*0.09,ex,ey);ctx.stroke();
   }
-  /* the failed heave: the arm goes taut and the whole body loads up behind it */
-  hand.x+=6*heaveP;hand.y+=3*heaveP;
-  hand.x+=Math.sin(t*13)*0.6;hand.y+=Math.cos(t*11)*0.5;
-  const grip=t>=CUT_T.GRAB-0.06&&retractP<=0;
-  const scH=cutClamp(c.ringS.r/6,0.9,2.6);
-  /* sleeve */
-  ctx.strokeStyle='rgba(13,13,17,0.98)';
-  ctx.lineWidth=24*scH;ctx.lineCap='round';
-  ctx.beginPath();ctx.moveTo(CW*1.02,CH+40);
-  ctx.quadraticCurveTo(CW*0.86+((hand.x-CW*0.86)*0.4),hand.y+70*scH,hand.x+6*scH,hand.y+12*scH);
-  ctx.stroke();
-  ctx.strokeStyle='rgba(36,38,48,0.5)';ctx.lineWidth=24*scH-6;
-  ctx.beginPath();ctx.moveTo(CW*1.02,CH+44);
-  ctx.quadraticCurveTo(CW*0.86+((hand.x-CW*0.86)*0.4)-3,hand.y+70*scH,hand.x+4*scH,hand.y+13*scH);
-  ctx.stroke();
-  /* snow caught along the top of the sleeve */
-  ctx.strokeStyle='rgba(176,190,214,0.13)';ctx.lineWidth=4*scH;
-  ctx.beginPath();ctx.moveTo(CW*1.0,CH+30);
-  ctx.quadraticCurveTo(CW*0.86+((hand.x-CW*0.86)*0.4)-6,hand.y+62*scH,hand.x+2*scH,hand.y+4*scH);
-  ctx.stroke();
-  /* Cuff. v1 made this twice the radius of the hand, which at the size the
-     door reaches by the pull read as a black ball with a pale bead stuck to
-     it rather than as a wrist. */
-  ctx.fillStyle='rgba(8,8,11,0.98)';
-  ctx.beginPath();ctx.arc(hand.x+5*scH,hand.y+12*scH,9.5*scH,0,6.29);ctx.fill();
-  /* hand — cold pale, warmed by the doorway light and the lantern */
-  /* the hand is lit by the doorway and nothing else now the lantern is gone */
-  const warm=cutClamp(openAmt*1.2,0,1);
-  const wr=Math.round(148+70*warm),wg=Math.round(138+34*warm),wb=Math.round(124-24*warm);
-  ctx.fillStyle='rgba('+wr+','+wg+','+wb+',0.98)';
-  ctx.beginPath();ctx.arc(hand.x+1*scH,hand.y+4*scH,7.2*scH,0,6.29);ctx.fill();
-  if(grip){
-    /* fingers wrapped over the ring */
-    for(let i=0;i<4;i++){
-      ctx.fillRect(hand.x-c.ringS.r-1+i*3.4*scH*0.8,hand.y-3.4*scH,2.6*scH,7.5*scH);
+  /* snow still lying in the weave along the top of it */
+  for(let k=0;k<26;k++){
+    const r=cutRand(k*7+3),r2=cutRand(k*11+5),m=M[1+Math.floor(r*(N-2))],o=0.25+0.7*r2;
+    ctx.fillStyle='rgba(196,208,228,'+(0.16+0.30*cutRand(k*5+1)).toFixed(3)+')';
+    const z=r2>0.6?2:1;ctx.fillRect(m.x+nx*m.w*o+dx/N*(r2-0.5),m.y+ny*m.w*o+dy/N*(r2-0.5),z,1);
+  }
+  ctx.restore();
+  /* light from the doorway, catching the edge that faces it */
+  if(warm>0.01){path(R);ctx.strokeStyle='rgba(255,184,100,'+(0.55*warm).toFixed(3)+')';ctx.lineWidth=1.3;ctx.stroke();}
+
+  /* --- hand --- */
+  /* It is between you and the light, so the doorway rims it rather than
+     flooding it: the skin only warms a little. */
+  const sk=(k)=>'rgb('+Math.round((140+34*warm)*k)+','+Math.round((122+10*warm)*k)+','+Math.round((112-18*warm)*k)+')';
+  const line=(pts,w,col)=>{path(pts);ctx.strokeStyle=col;ctx.lineWidth=w*W;ctx.stroke();};
+  const ink='rgba(24,15,15,0.72)';
+  /* thumb: out to the side while the hand is open, shut across under the bar */
+  const th0=at(-0.30,0.72),th1=at(cutLerp(-0.72,-0.60,curl),cutLerp(0.30,0.34,curl)),th2=at(cutLerp(-0.86,-0.36,curl),cutLerp(-0.10,0.06,curl));
+  line([th0,th1,th2],0.30,ink);line([th0,th1,th2],0.22,sk(0.80));
+  /* fingers — three bones each. A bone's length on screen is the cosine of how
+     far it has turned away from you, so they shorten as they close. */
+  const FX=[-0.36,-0.12,0.12,0.35],FL=[0.44,0.50,0.46,0.36],FY=[0.06,0,0.02,0.10];
+  for(let f=0;f<4;f++){
+    const cu=cutClamp(curl*1.18-(3-f)*0.05,0,1);            // little finger leads, the way a hand closes
+    const spread=(f-1.5)*0.13*(1-cu);
+    let x=FX[f],y=FY[f];const pts=[at(x,y)];
+    for(const[l,a]of[[1,0.30+0.85*cu],[0.68,0.42+1.60*cu],[0.50,0.50+2.30*cu]]){
+      const r=FL[f]*l*Math.cos(a);
+      x+=r*Math.sin(spread);y-=r*Math.cos(spread);pts.push(at(x,y));
     }
-    ctx.fillStyle='rgba('+(wr-26)+','+(wg-26)+','+(wb-24)+',0.98)';
-    ctx.fillRect(hand.x+5.2*scH,hand.y-1*scH,3*scH,6*scH);
-  }else{
-    /* fingers reaching */
-    for(let i=0;i<4;i++){
-      let fa=-0.5+i*0.3;
-      ctx.save();ctx.translate(hand.x,hand.y+2*scH);ctx.rotate(fa*0.35);
-      ctx.fillRect(-1.4*scH,-9.5*scH,2.7*scH,9*scH);
-      ctx.restore();
-    }
+    line(pts,0.275,ink);
+    line(pts.slice(1),0.20,sk(0.70));
+    line(pts.slice(0,2),0.215,sk(0.92));
   }
+  /* back of the hand */
+  const back=[at(-0.27,1.12),at(-0.44,0.66),at(-0.49,0.10),at(-0.36,-0.05),at(-0.12,-0.10),at(0.12,-0.08),at(0.36,0.00),at(0.48,0.14),at(0.42,0.66),at(0.33,1.12)];
+  ctx.beginPath();ctx.moveTo((back[0].x+back[9].x)/2,(back[0].y+back[9].y)/2);
+  for(let i=0;i<back.length;i++){const p=back[i],n=back[(i+1)%back.length];ctx.quadraticCurveTo(p.x,p.y,(p.x+n.x)/2,(p.y+n.y)/2);}
+  ctx.closePath();
+  const k0=at(0,-0.1),k1=at(0.05,1.05),gh=ctx.createLinearGradient(k0.x,k0.y,k1.x,k1.y);
+  gh.addColorStop(0,sk(1.10));gh.addColorStop(0.45,sk(0.92));gh.addColorStop(1,sk(0.58));
+  ctx.strokeStyle=ink;ctx.lineWidth=1.4;ctx.stroke();ctx.fillStyle=gh;ctx.fill();
+  /* knuckles standing up as it closes, and the tendons running back from them */
+  for(let f=0;f<4;f++){
+    const p=at(FX[f]*0.98,FY[f]+0.05),e=at(FX[f]*0.55+0.02,0.62);
+    ctx.strokeStyle='rgba(60,40,38,'+(0.14+0.26*curl).toFixed(3)+')';ctx.lineWidth=W*0.05;
+    if(f<3){const g0=at((FX[f]+FX[f+1])/2,FY[f]-0.04),g1=at((FX[f]+FX[f+1])*0.45,0.17);
+      ctx.beginPath();ctx.moveTo(g0.x,g0.y);ctx.lineTo(g1.x,g1.y);ctx.stroke();}
+    ctx.strokeStyle='rgba(236,220,206,'+(0.05+0.03*curl).toFixed(3)+')';ctx.lineWidth=W*0.07;
+    ctx.beginPath();ctx.moveTo(p.x,p.y);ctx.lineTo(e.x,e.y);ctx.stroke();
+    ctx.fillStyle='rgba(240,222,208,'+(0.12+0.20*curl).toFixed(3)+')';
+    ctx.beginPath();ctx.ellipse(p.x,p.y,W*0.085,W*0.065,hand,0,6.29);ctx.fill();
+  }
+  if(warm>0.01){
+    line([at(0.42,0.95),at(0.47,0.55),at(0.50,0.14),at(0.38,-0.03)],0.055,'rgba(255,196,118,'+(0.75*warm).toFixed(3)+')');
+  }
+
+  /* --- cuff: a line of shirt, then the turned-back coat --- */
+  const across=(s0,s1,w0,w1,col)=>{
+    const ux=dx/len,uy=dy/len,a=(s,w)=>({x:wr.x+ux*W*s+nx*W*w,y:wr.y+uy*W*s+ny*W*w});
+    const p0=a(s0,-w0),p1=a(s0,w0),p2=a(s1,w1),p3=a(s1,-w1),q0=a(s0-0.10,0),q1=a(s1-0.10,0);
+    ctx.beginPath();ctx.moveTo(p0.x,p0.y);ctx.quadraticCurveTo(q0.x,q0.y,p1.x,p1.y);ctx.lineTo(p2.x,p2.y);
+    ctx.quadraticCurveTo(q1.x,q1.y,p3.x,p3.y);ctx.closePath();ctx.fillStyle=col;ctx.fill();
+    return a;
+  };
+  across(-0.13,0.12,0.42,0.45,wc(112,112,116,0.35));
+  const cg=ctx.createLinearGradient(wr.x-nx*W*0.6,wr.y-ny*W*0.6,wr.x+nx*W*0.6,wr.y+ny*W*0.6);
+  cg.addColorStop(0,'rgb(12,12,17)');cg.addColorStop(0.7,wc(47,50,63,0.6));cg.addColorStop(1,wc(28,30,39,1));
+  const a=across(0.02,0.62,0.55,0.66,cg);
+  const e0=a(0.62,-0.66),e1=a(0.62,0.66),em=a(0.52,0);
+  ctx.strokeStyle='rgba(3,3,6,0.8)';ctx.lineWidth=1.2;ctx.beginPath();ctx.moveTo(e0.x,e0.y);ctx.quadraticCurveTo(em.x,em.y,e1.x,e1.y);ctx.stroke();
+  for(const s of[0.20,0.42]){const b=a(s,-0.26);ctx.fillStyle='rgb(92,80,58)';ctx.beginPath();ctx.arc(b.x,b.y,W*0.055,0,6.29);ctx.fill();}
+  if(warm>0.01){const r0=a(0.02,0.55),r1=a(0.62,0.66);ctx.strokeStyle='rgba(255,184,100,'+(0.6*warm).toFixed(3)+')';ctx.lineWidth=1.3;ctx.beginPath();ctx.moveTo(r0.x,r0.y);ctx.lineTo(r1.x,r1.y);ctx.stroke();}
+  ctx.restore();
 }
 
 /* ---------- captions + skip tip ---------- */
@@ -7776,7 +8191,8 @@ function drawCutTip(now,st){
     ctx.font=f1;
     const w1=ctx.measureText('Press ').width,w3=ctx.measureText(' to skip').width;
     ctx.font=f2;
-    const wk=ctx.measureText('SPACE').width+10*ds;
+    const kcap=padActive()?'A':'SPACE';   // the gamepad's A skips too
+    const wk=ctx.measureText(kcap).width+10*ds;
     const total=w1+wk+w3;
     let x=cx-total/2;
     ctx.font=f1;
@@ -7790,7 +8206,7 @@ function drawCutTip(now,st){
     ctx.strokeRect(x,y-kh/2,wk,kh);
     ctx.font=f2;
     ctx.fillStyle='rgba(214,192,142,'+(0.95*a).toFixed(3)+')';
-    ctx.fillText('SPACE',x+5*ds,y+0.5*ds);
+    ctx.fillText(kcap,x+5*ds,y+0.5*ds);
     x+=wk;
     ctx.font=f1;
     ctx.fillStyle='rgba(200,178,128,'+(0.8*a).toFixed(3)+')';
@@ -7799,12 +8215,12 @@ function drawCutTip(now,st){
   });
 }
 /* ---------- cutscene audio ----------
-   Everything is synthesised; there are no samples in this game. The whole intro
-   mix lives between about 0.009 and 0.22 gain — anything louder than the door
-   itself is wrong, which is why the gameplay floor-whoosh is kept out of the
-   threshold beat (see the note in updateCut). New in v2: a score bed under the
-   walk, the ice going off on the mere, the chapel bell, the shutter, and the
-   two-stage pull (a failed heave, the latch, the crack, the stop). */
+   Everything is synthesised; there are no samples in this game. The level that
+   matters is how far a cue stands above the wind ABOVE 200 Hz, because that is
+   all a laptop speaker plays — the first mix was built from sub-200 thumps and
+   the door could not be heard at all. soundcheck.cjs renders the lot offline
+   and prints that number for every cue. The gameplay floor-whoosh stays out of
+   the threshold beat (see the note in updateCut). */
 function cutNoiseBuf(sec){
   let b=AC.createBuffer(1,Math.max(64,(AC.sampleRate*sec)|0),AC.sampleRate),d=b.getChannelData(0);
   for(let i=0;i<d.length;i++)d[i]=Math.random()*2-1;
@@ -7814,10 +8230,34 @@ function cutPan(g,pan){
   if(AC.createStereoPanner){let p=AC.createStereoPanner();p.pan.value=pan;g.connect(p);p.connect(masterGain);}
   else g.connect(masterGain);
 }
+/* the two bricks nearly every cue is made of: a filtered burst of noise, and a
+   struck tone. Both sweep f0 to f1 over their length d. */
+function cutPuff(t0,d,type,f0,f1,q,v,a,pan){
+  const s=AC.createBufferSource(),f=AC.createBiquadFilter(),g=AC.createGain();
+  s.buffer=cutNoiseBuf(d+0.03);f.type=type;f.Q.value=q;
+  f.frequency.setValueAtTime(f0,t0);f.frequency.exponentialRampToValueAtTime(f1,t0+d);
+  g.gain.setValueAtTime(0.0001,t0);g.gain.linearRampToValueAtTime(v,t0+a);g.gain.exponentialRampToValueAtTime(0.0001,t0+d);
+  s.connect(f);f.connect(g);cutPan(g,pan);s.start(t0);s.stop(t0+d+0.02);
+}
+function cutPing(t0,d,wave,f0,f1,v,a,pan){
+  const o=AC.createOscillator(),g=AC.createGain();
+  o.type=wave;o.frequency.setValueAtTime(f0,t0);o.frequency.exponentialRampToValueAtTime(f1,t0+d);
+  g.gain.setValueAtTime(0.0001,t0);g.gain.linearRampToValueAtTime(v,t0+a);g.gain.exponentialRampToValueAtTime(0.0001,t0+d);
+  o.connect(g);cutPan(g,pan);o.start(t0);o.stop(t0+d+0.02);
+}
 function startCutAudio(){
   if(!audioStarted||!masterGain)return;
   stopCutAudio();
   const t0=AC.currentTime;
+  if(cut)cut.creak=cutCreakBuf();           // built now so the pull never waits on it
+  /* The wind drops as the lamp goes red, is all but gone when it dies, and
+     comes back once you look away. */
+  const hush=AC.createGain();hush.connect(masterGain);
+  hush.gain.setValueAtTime(1,t0);
+  hush.gain.setTargetAtTime(0.45,t0+CUT_RED_T0,0.35);
+  hush.gain.setTargetAtTime(0.10,t0+CUT_SNUFF_T,0.05);
+  hush.gain.setTargetAtTime(1,t0+CUT_LOOK_T1+0.35,0.8);
+  hush.gain.setTargetAtTime(0.7,t0+CUT_T.REACH,0.4);
   /* deep gusting wind bed */
   let ws=AC.createBufferSource();ws.buffer=cutNoiseBuf(2.7);ws.loop=true;
   let wf=AC.createBiquadFilter();wf.type='bandpass';wf.frequency.value=340;wf.Q.value=0.45;
@@ -7831,7 +8271,7 @@ function startCutAudio(){
   let l1g=AC.createGain();l1g.gain.value=0.05;l1.connect(l1g);l1g.connect(wg.gain);
   let l2=AC.createOscillator();l2.frequency.value=0.21;
   let l2g=AC.createGain();l2g.gain.value=0.028;l2.connect(l2g);l2g.connect(wg.gain);
-  ws.connect(wf);wf.connect(wf2);wf2.connect(wg);wg.connect(masterGain);
+  ws.connect(wf);wf.connect(wf2);wf2.connect(wg);wg.connect(hush);
   ws.start();l1.start();l2.start();
   cutAudioNodes.push(ws,l1,l2);cutAudioGains.push(wg);
   /* thin whistle through the trees and the fence */
@@ -7842,7 +8282,7 @@ function startCutAudio(){
   let l3g=AC.createGain();l3g.gain.value=0.008;l3.connect(l3g);l3g.connect(hg.gain);
   let l4=AC.createOscillator();l4.frequency.value=0.09;
   let l4g=AC.createGain();l4g.gain.value=260;l4.connect(l4g);l4g.connect(hf.frequency);
-  hs.connect(hf);hf.connect(hg);hg.connect(masterGain);
+  hs.connect(hf);hf.connect(hg);hg.connect(hush);
   hs.start();l3.start();l4.start();
   cutAudioNodes.push(hs,l3,l4);cutAudioGains.push(hg);
   /* score bed: a low drone that swells across the walk and a fifth that joins
@@ -7856,7 +8296,7 @@ function startCutAudio(){
   dg.gain.linearRampToValueAtTime(0.040,t0+CUT_T.PULL);
   dg.gain.setTargetAtTime(0.0001,t0+CUT_T.FLOOD,0.35);
   let df=AC.createBiquadFilter();df.type='lowpass';df.frequency.value=190;df.Q.value=0.6;
-  df.connect(dg);dg.connect(masterGain);
+  df.connect(dg);dg.connect(hush);
   for(const[fq,det]of[[55,0],[55.42,0],[82.6,1]]){
     let o=AC.createOscillator();o.type='sawtooth';o.frequency.value=fq;
     let g=AC.createGain();
@@ -7909,7 +8349,7 @@ function cutGateSqueak(){
   let o=AC.createOscillator(),g=AC.createGain(),f=AC.createBiquadFilter();
   o.type='triangle';o.frequency.setValueAtTime(860,t0);o.frequency.exponentialRampToValueAtTime(560,t0+0.7);
   f.type='bandpass';f.frequency.value=760;f.Q.value=4;
-  g.gain.setValueAtTime(0.0001,t0);g.gain.linearRampToValueAtTime(0.028,t0+0.12);
+  g.gain.setValueAtTime(0.0001,t0);g.gain.linearRampToValueAtTime(0.060,t0+0.12);
   g.gain.exponentialRampToValueAtTime(0.0001,t0+0.8);
   o.connect(f);f.connect(g);cutPan(g,-0.5);o.start(t0);o.stop(t0+0.85);
 }
@@ -7921,7 +8361,7 @@ function cutIceCrack(){
   const t0=AC.currentTime;
   let s=AC.createBufferSource();s.buffer=cutNoiseBuf(0.09);
   let sf=AC.createBiquadFilter();sf.type='bandpass';sf.frequency.value=2100;sf.Q.value=1.1;
-  let sg=AC.createGain();sg.gain.setValueAtTime(0.075,t0);sg.gain.exponentialRampToValueAtTime(0.0001,t0+0.09);
+  let sg=AC.createGain();sg.gain.setValueAtTime(0.20,t0);sg.gain.exponentialRampToValueAtTime(0.0001,t0+0.09);
   s.connect(sf);sf.connect(sg);cutPan(sg,-0.55);s.start(t0);
   let o=AC.createOscillator(),g=AC.createGain(),f=AC.createBiquadFilter();
   o.type='sine';o.frequency.setValueAtTime(52,t0);o.frequency.exponentialRampToValueAtTime(31,t0+0.6);
@@ -7934,7 +8374,7 @@ function cutIceCrack(){
      parameter automation" warnings were coming from: a bandpass that narrow
      cannot be swept two octaves in a second without the biquad's state going
      bad. 10 still sings. */
-  for(const[dl,f0,f1,v]of[[0.06,1250,290,0.030],[0.42,880,210,0.019]]){
+  for(const[dl,f0,f1,v]of[[0.06,1250,290,0.15],[0.42,880,210,0.10]]){
     let b=AC.createBufferSource();b.buffer=cutNoiseBuf(0.05);b.loop=true;
     let bf=AC.createBiquadFilter();bf.type='bandpass';bf.Q.value=10;
     bf.frequency.setValueAtTime(f0,t0+dl);bf.frequency.exponentialRampToValueAtTime(f1,t0+dl+1.25);
@@ -7957,7 +8397,7 @@ function cutRookCaws(){
     o.frequency.exponentialRampToValueAtTime(base*0.62,t0+dl+0.17);
     f.type='bandpass';f.frequency.value=1100+Math.random()*500;f.Q.value=3.2;
     g.gain.setValueAtTime(0.0001,t0+dl);
-    g.gain.linearRampToValueAtTime(0.018+Math.random()*0.012,t0+dl+0.02);
+    g.gain.linearRampToValueAtTime(0.21+Math.random()*0.12,t0+dl+0.02);
     g.gain.exponentialRampToValueAtTime(0.0001,t0+dl+0.2);
     o.connect(f);f.connect(g);cutPan(g,(Math.random()*2-1)*0.6);
     o.start(t0+dl);o.stop(t0+dl+0.24);
@@ -7967,7 +8407,7 @@ function cutRookCaws(){
     const dl=0.05+i*0.115;
     let s=AC.createBufferSource();s.buffer=cutNoiseBuf(0.06);
     let f=AC.createBiquadFilter();f.type='lowpass';f.frequency.value=520;
-    let g=AC.createGain();g.gain.setValueAtTime(0.014,t0+dl);g.gain.exponentialRampToValueAtTime(0.0001,t0+dl+0.06);
+    let g=AC.createGain();g.gain.setValueAtTime(0.07,t0+dl);g.gain.exponentialRampToValueAtTime(0.0001,t0+dl+0.06);
     s.connect(f);f.connect(g);cutPan(g,-0.2+Math.random()*0.4);s.start(t0+dl);s.stop(t0+dl+0.08);
   }
 }
@@ -7975,7 +8415,7 @@ function cutRookCaws(){
 function cutChapelBell(){
   if(!audioStarted)return;
   const t0=AC.currentTime;
-  const parts=[[196,0.030],[392,0.014],[466,0.009],[587,0.006],[98,0.016]];
+  const parts=[[196,0.034],[392,0.036],[466,0.024],[587,0.016],[98,0.016]];
   for(const[fq,v]of parts){
     let o=AC.createOscillator(),g=AC.createGain();
     o.type='sine';o.frequency.value=fq*(1+(Math.random()-0.5)*0.004);
@@ -7993,30 +8433,79 @@ function cutShutterBang(v){
   let s=AC.createBufferSource();s.buffer=cutNoiseBuf(0.14);s.playbackRate.value=0.7+Math.random()*0.3;
   let f=AC.createBiquadFilter();f.type='bandpass';f.frequency.value=420;f.Q.value=1.5;
   let g=AC.createGain();
-  g.gain.setValueAtTime(0.0001,t0);g.gain.linearRampToValueAtTime(0.055*v,t0+0.006);
+  g.gain.setValueAtTime(0.0001,t0);g.gain.linearRampToValueAtTime(0.75*v,t0+0.006);
   g.gain.exponentialRampToValueAtTime(0.0001,t0+0.16);
   s.connect(f);f.connect(g);cutPan(g,-0.55);s.start(t0);s.stop(t0+0.2);
   let o=AC.createOscillator(),og=AC.createGain(),of2=AC.createBiquadFilter();
   o.type='sine';o.frequency.setValueAtTime(150,t0);o.frequency.exponentialRampToValueAtTime(72,t0+0.09);
   of2.type='lowpass';of2.frequency.value=300;
-  og.gain.setValueAtTime(0.0001,t0);og.gain.linearRampToValueAtTime(0.05*v,t0+0.007);
+  og.gain.setValueAtTime(0.0001,t0);og.gain.linearRampToValueAtTime(0.14*v,t0+0.007);
   og.gain.exponentialRampToValueAtTime(0.0001,t0+0.2);
   o.connect(of2);of2.connect(og);cutPan(og,-0.5);o.start(t0);o.stop(t0+0.24);
+}
+/* ---------- the window ----------
+   Everything here is timed off the same constants the picture uses. */
+/* one dip of the lamp: a flame losing its breath, and the glass ticking with it */
+function cutLampSputter(depth,red){
+  if(!audioStarted)return;
+  const t0=AC.currentTime,k=0.55+0.45*depth,p=0.94+Math.random()*0.12;
+  cutPuff(t0,0.13,'bandpass',(red?520:760)*p,(red?240:380)*p,1.3,(red?0.75:0.62)*k,0.006,-0.28);
+  cutPuff(t0+0.004,0.035,'bandpass',3100*p,2400*p,3,0.30*k,0.001,-0.28);
+  if(red)cutPing(t0,0.16,'triangle',233*p,175*p,0.055*k,0.004,-0.2);
+}
+/* what comes up under you while you look: a held semitone that opens as the
+   glass turns red, with the air being drawn in toward it, and is cut dead the
+   instant the lamp dies. The silence after it is the scare. */
+function cutWindowDread(){
+  if(!audioStarted)return;
+  const t0=AC.currentTime,red=t0+CUT_RED_T0-CUT_LOOK_T0,end=t0+CUT_SNUFF_T-CUT_LOOK_T0;
+  const f=AC.createBiquadFilter(),g=AC.createGain();
+  f.type='lowpass';f.Q.value=0.8;
+  f.frequency.setValueAtTime(260,t0);f.frequency.linearRampToValueAtTime(520,red);f.frequency.exponentialRampToValueAtTime(2100,end);
+  g.gain.setValueAtTime(0.0001,t0);g.gain.linearRampToValueAtTime(0.030,red);
+  g.gain.linearRampToValueAtTime(0.105,end-0.02);g.gain.linearRampToValueAtTime(0.0001,end+0.03);
+  f.connect(g);cutPan(g,-0.12);
+  for(const[fq,v]of[[110,0.8],[220,0.5],[233.1,0.5],[311.1,0.28],[466,0.12]]){
+    const o=AC.createOscillator(),og=AC.createGain(),vb=AC.createOscillator(),vg=AC.createGain();
+    o.type='sawtooth';o.frequency.value=fq;og.gain.value=v;
+    vb.frequency.value=4.2+fq*0.004;vg.gain.value=fq*0.006;vb.connect(vg);vg.connect(o.frequency);   // bowed, not held
+    o.connect(og);og.connect(f);o.start(t0);vb.start(t0);o.stop(end+0.05);vb.stop(end+0.05);
+    cutAudioNodes.push(o,vb);
+  }
+  cutAudioGains.push(g);
+  const s=AC.createBufferSource(),sf=AC.createBiquadFilter(),sg=AC.createGain();
+  s.buffer=cutNoiseBuf(1.5);sf.type='bandpass';sf.Q.value=1.6;
+  sf.frequency.setValueAtTime(420,red);sf.frequency.exponentialRampToValueAtTime(1900,end);
+  sg.gain.setValueAtTime(0.0001,red);sg.gain.exponentialRampToValueAtTime(0.15,end-0.01);sg.gain.linearRampToValueAtTime(0.0001,end+0.03);
+  s.connect(sf);sf.connect(sg);cutPan(sg,-0.2);s.start(red);s.stop(end+0.05);cutAudioNodes.push(s);cutAudioGains.push(sg);
 }
 function cutSnuffSting(){
   if(!audioStarted)return;
   const t0=AC.currentTime;
-  for(const fq of[2400,2417]){
+  /* the lamp going: a thump of air, felt through the glass */
+  cutPing(t0,0.55,'sine',120,46,0.26,0.004,0);
+  cutPing(t0,0.30,'triangle',310,180,0.10,0.003,-0.15);
+  cutPuff(t0,0.24,'lowpass',1500,260,0.7,0.26,0.003,-0.2);
+  /* and your ears ringing in the quiet it leaves */
+  for(const fq of[2093,2217]){
     let o=AC.createOscillator(),g=AC.createGain();
     o.type='sine';o.frequency.value=fq;
-    g.gain.setValueAtTime(0.0001,t0);g.gain.linearRampToValueAtTime(0.009,t0+0.5);
-    g.gain.exponentialRampToValueAtTime(0.0001,t0+1.6);
-    o.connect(g);g.connect(masterGain);o.start(t0);o.stop(t0+1.65);
+    g.gain.setValueAtTime(0.0001,t0+0.03);g.gain.linearRampToValueAtTime(0.013,t0+0.20);
+    g.gain.exponentialRampToValueAtTime(0.0001,t0+1.8);
+    o.connect(g);g.connect(masterGain);o.start(t0+0.03);o.stop(t0+1.85);
   }
-  let s=AC.createBufferSource();s.buffer=cutNoiseBuf(0.2);
-  let f=AC.createBiquadFilter();f.type='lowpass';f.frequency.value=500;
-  let g2=AC.createGain();g2.gain.setValueAtTime(0.02,t0);g2.gain.exponentialRampToValueAtTime(0.0001,t0+0.2);
-  s.connect(f);f.connect(g2);g2.connect(masterGain);s.start(t0);
+}
+/* your own breath: caught as the glass turns, let go once it is dark */
+function cutGasp(){
+  if(!audioStarted)return;
+  const t0=AC.currentTime;
+  cutPuff(t0,0.34,'bandpass',1100,2300,1.4,0.18,0.20,0.05);
+}
+function cutExhale(){
+  if(!audioStarted)return;
+  const t0=AC.currentTime;
+  for(const[dl,d,v]of[[0,0.42,0.20],[0.30,0.36,0.16],[0.56,0.55,0.11]])        // it shakes on the way out
+    cutPuff(t0+dl,d,'bandpass',1250,620,1.2,v,0.10,0.05);
 }
 function cutManorGroan(){
   if(!audioStarted)return;
@@ -8024,149 +8513,155 @@ function cutManorGroan(){
   for(const[fq,v]of[[47,0.05],[49.5,0.035]]){
     let o=AC.createOscillator(),g=AC.createGain(),f=AC.createBiquadFilter();
     o.type='sawtooth';o.frequency.value=fq;
-    f.type='lowpass';f.frequency.value=120;
+    f.type='lowpass';f.frequency.value=330;
     g.gain.setValueAtTime(0.0001,t0);g.gain.linearRampToValueAtTime(v,t0+0.7);
     g.gain.exponentialRampToValueAtTime(0.0001,t0+1.9);
     o.connect(f);f.connect(g);g.connect(masterGain);o.start(t0);o.stop(t0+2);
   }
 }
-function cutRingClink(){
+/* the coat, as the arm comes up */
+function cutSleeve(){
   if(!audioStarted)return;
   const t0=AC.currentTime;
-  for(const[fq,dl,v]of[[1450,0,0.045],[2140,0.012,0.03],[960,0.05,0.025]]){
-    let o=AC.createOscillator(),g=AC.createGain(),f=AC.createBiquadFilter();
-    o.type='triangle';o.frequency.value=fq;
-    f.type='highpass';f.frequency.value=600;
-    g.gain.setValueAtTime(0.0001,t0+dl);g.gain.linearRampToValueAtTime(v,t0+dl+0.006);
-    g.gain.exponentialRampToValueAtTime(0.0001,t0+dl+0.14);
-    o.connect(f);f.connect(g);cutPan(g,0.3);o.start(t0+dl);o.stop(t0+dl+0.18);
-  }
+  cutPuff(t0,0.42,'bandpass',1500,2600,0.9,0.080,0.16,0.35);
+  cutPuff(t0+0.34,0.36,'bandpass',2300,1300,0.9,0.065,0.10,0.25);
 }
-/* the first pull, which does nothing. Iron takes the strain, the frame thumps,
-   nothing moves. This is the sound the picture's held-still frames are for. */
+/* iron on iron: struck-bar partials, which is what stops it being a beep */
+function cutRingClink(k){
+  if(!audioStarted)return;
+  k=k||1;
+  const t0=AC.currentTime,p=0.97+Math.random()*0.06;
+  for(const[fq,d,v]of[[523,0.30,0.055],[1441,0.42,0.050],[2825,0.26,0.030],[4669,0.12,0.018]])
+    cutPing(t0,d,'sine',fq*p,fq*p*0.995,v*k,0.002,0.25);
+  cutPuff(t0,0.03,'bandpass',2600,1800,1.2,0.16*k,0.001,0.25);
+  cutPing(t0,0.10,'triangle',290,190,0.10*k,0.002,0.25);           // the wood behind it
+}
+/* the first pull, which does nothing. The frame takes it, the iron strains, and
+   the door settles back. This is the sound the held-still frames are for. */
 function cutFailedHeave(){
   if(!audioStarted)return;
   const t0=AC.currentTime;
-  let o=AC.createOscillator(),g=AC.createGain(),f=AC.createBiquadFilter();
-  o.type='sine';o.frequency.setValueAtTime(88,t0);o.frequency.exponentialRampToValueAtTime(46,t0+0.13);
-  f.type='lowpass';f.frequency.value=220;
-  g.gain.setValueAtTime(0.0001,t0);g.gain.linearRampToValueAtTime(0.13,t0+0.02);
-  g.gain.exponentialRampToValueAtTime(0.0001,t0+0.34);
-  o.connect(f);f.connect(g);g.connect(masterGain);o.start(t0);o.stop(t0+0.38);
-  /* iron under load — a short strained squeal that gives up */
-  let b=AC.createBufferSource();b.buffer=cutNoiseBuf(0.04);b.loop=true;
-  let bf=AC.createBiquadFilter();bf.type='bandpass';bf.Q.value=9;
-  bf.frequency.setValueAtTime(640,t0+0.03);bf.frequency.linearRampToValueAtTime(720,t0+0.3);
-  let bg=AC.createGain();
-  bg.gain.setValueAtTime(0.0001,t0+0.03);bg.gain.linearRampToValueAtTime(0.032,t0+0.12);
-  bg.gain.exponentialRampToValueAtTime(0.0001,t0+0.42);
-  b.connect(bf);bf.connect(bg);cutPan(bg,0.2);b.start(t0+0.03);b.stop(t0+0.46);
+  cutPing(t0,0.36,'sine',92,46,0.18,0.012,0.1);
+  cutPing(t0,0.20,'triangle',265,150,0.20,0.004,0.1);
+  cutPuff(t0,0.13,'bandpass',620,330,1.0,0.42,0.003,0.1);
+  cutPlay(cutGrind(0.50,x=>0.55*Math.sin(Math.PI*Math.min(1,x*1.15)),1.25,10,120),t0+0.05,0.17,0.2);
+  cutPing(t0+0.47,0.16,'triangle',210,130,0.12,0.004,0.1);            // back into the jamb
+  cutPuff(t0+0.47,0.08,'bandpass',480,300,1.0,0.20,0.003,0.1);
 }
 /* the latch letting go, a fraction before the leaf moves */
 function cutLatchRattle(){
   if(!audioStarted)return;
   const t0=AC.currentTime;
-  for(let i=0;i<4;i++){
-    const dl=i*0.036+Math.random()*0.014;
-    let s=AC.createBufferSource();s.buffer=cutNoiseBuf(0.03);s.playbackRate.value=0.8+Math.random()*0.5;
-    let f=AC.createBiquadFilter();f.type='bandpass';f.frequency.value=2600+Math.random()*900;f.Q.value=2.4;
-    let g=AC.createGain();g.gain.setValueAtTime(0.022,t0+dl);g.gain.exponentialRampToValueAtTime(0.0001,t0+dl+0.04);
-    s.connect(f);f.connect(g);cutPan(g,0.32);s.start(t0+dl);s.stop(t0+dl+0.06);
+  for(const[dl,v]of[[0,0.6],[0.045,1],[0.085,0.45]]){
+    const p=0.94+Math.random()*0.12;
+    cutPuff(t0+dl,0.045,'bandpass',2100*p,1300*p,2.0,0.40*v,0.001,0.32);
+    cutPing(t0+dl,0.09,'triangle',760*p,520*p,0.085*v,0.001,0.32);
   }
 }
-/* ice in the jamb letting go — a dry crack, not v1's soft clunk */
+/* the ice in the jamb letting go, and what it was made of coming down */
 function cutUnstickCrack(){
   if(!audioStarted)return;
   const t0=AC.currentTime;
-  let s=AC.createBufferSource();s.buffer=cutNoiseBuf(0.05);
-  let sf=AC.createBiquadFilter();sf.type='bandpass';sf.frequency.value=1750;sf.Q.value=1.0;
-  let sg=AC.createGain();sg.gain.setValueAtTime(0.085,t0);sg.gain.exponentialRampToValueAtTime(0.0001,t0+0.055);
-  s.connect(sf);sf.connect(sg);cutPan(sg,0.25);s.start(t0);
-  let o=AC.createOscillator(),g=AC.createGain(),f=AC.createBiquadFilter();
-  o.type='sine';o.frequency.setValueAtTime(128,t0);o.frequency.exponentialRampToValueAtTime(54,t0+0.08);
-  f.type='lowpass';f.frequency.value=300;
-  g.gain.setValueAtTime(0.0001,t0);g.gain.linearRampToValueAtTime(0.20,t0+0.008);
-  g.gain.exponentialRampToValueAtTime(0.0001,t0+0.24);
-  o.connect(f);f.connect(g);g.connect(masterGain);o.start(t0);o.stop(t0+0.27);
-  /* frozen paint and rime tearing off the frame */
-  let n=AC.createBufferSource();n.buffer=cutNoiseBuf(0.4);
-  let nf=AC.createBiquadFilter();nf.type='highpass';nf.frequency.value=3200;
-  let ng=AC.createGain();ng.gain.setValueAtTime(0.03,t0+0.02);ng.gain.exponentialRampToValueAtTime(0.0001,t0+0.42);
-  n.connect(nf);nf.connect(ng);cutPan(ng,0.1);n.start(t0+0.02);n.stop(t0+0.45);
+  cutPuff(t0,0.07,'bandpass',1900,900,0.8,0.62,0.001,0.25);
+  cutPuff(t0+0.028,0.09,'bandpass',1150,520,1.0,0.48,0.001,0.2);
+  cutPing(t0,0.30,'sine',140,52,0.24,0.004,0.1);
+  cutPing(t0,0.15,'triangle',340,170,0.17,0.002,0.2);
+  cutPuff(t0+0.02,0.50,'highpass',2600,3600,0.6,0.045,0.02,0.2);
+  for(let i=0;i<13;i++){                                            // rime on the stone step
+    const r=Math.random(),f=2600+r*3400;
+    cutPing(t0+0.24+Math.pow(i/13,0.8)*0.95+r*0.05,0.05+r*0.06,'sine',f,f*0.985,0.016*(1.2-i/16),0.001,0.1+Math.random()*0.4);
+  }
 }
+/* ---------- a dry hinge ----------
+   A creak is stick-slip: the pin grips, lets go, grips, tens to hundreds of
+   times a second, and each slip knocks the wood and iron around it. So it is
+   made that way — a train of little knocks into a handful of resonances — and
+   the RATE of the knocks is how fast the hinge is turning. `speed(x)` is that,
+   0..1 over the length of the sound. Slow ticks, fast sings. */
+function cutGrind(dur,speed,tune,lo,hi){
+  const sr=AC.sampleRate,b=AC.createBuffer(1,(sr*dur)|0,sr),d=b.getChannelData(0),n=d.length;
+  const modes=[[330,30,1.0],[585,34,0.95],[960,44,0.8],[1530,60,0.55],[2480,110,0.30]].map(m=>({f:m[0],w:m[1],g:m[2],a:0,b:0,y1:0,y2:0}));
+  let ph=0,next=0.5,e=0,v=0,rate=0,peak=1e-6;
+  for(let i=0;i<n;i++){
+    if(i%64===0){
+      const x=i/n,t=i/sr;v=cutClamp(speed(x),0,1);
+      v*=1-0.65*Math.pow(Math.max(0,Math.sin(t*9.7+1)),6);          // it catches, and goes on
+      rate=v<0.004?0:(lo+hi*Math.pow(v,1.25))*(1+0.13*Math.sin(t*7.1)+0.07*Math.sin(t*19.3));
+      const bend=tune*(0.90+0.22*v);                                 // leaning on it pulls the pitch up
+      for(const m of modes){const r=Math.exp(-Math.PI*m.w/sr);m.a=2*r*Math.cos(2*Math.PI*m.f*bend/sr);m.b=-r*r;m.k=m.g*(1-r);}
+    }
+    ph+=rate/sr;
+    if(ph>=next){ph-=next;next=0.94+Math.random()*0.12;e=(0.55+0.45*Math.random())*Math.sqrt(v);}
+    const s=e*(Math.random()*1.4-0.4);e*=0.90;
+    let o=0;
+    for(const m of modes){const y=m.k*s+m.a*m.y1+m.b*m.y2;m.y2=m.y1;m.y1=y;o+=y;}
+    d[i]=o;if(Math.abs(o)>peak)peak=Math.abs(o);
+  }
+  const fade=sr*0.03;
+  for(let i=0;i<n;i++)d[i]=d[i]/peak*Math.min(1,(n-1-i)/fade);
+  return b;
+}
+function cutPlay(buf,t0,v,pan){
+  const s=AC.createBufferSource(),g=AC.createGain();
+  s.buffer=buf;g.gain.value=v;s.connect(g);cutPan(g,pan);s.start(t0);
+  cutAudioNodes.push(s);cutAudioGains.push(g);
+}
+/* The door opening. Read off cutDoorAngle itself, so the hinge jumps when the
+   leaf jumps, ticks through the hang while you re-grip, sings up through the
+   heave and runs down as it coasts — whatever the swing is retuned to. */
 function cutDoorCreak(){
   if(!audioStarted)return;
-  const t0=AC.currentTime;
-  /* stick-slip squeal — looped grain, rate-swept down. Stretched to cover the
-     longer v2 swing, with the two stalls sitting where the leaf actually
-     slows: it is the same curve as CUT_SWING, by ear. */
-  let b=AC.createBuffer(1,(AC.sampleRate*0.045)|0,AC.sampleRate),bd=b.getChannelData(0);
-  for(let i=0;i<bd.length;i++)bd[i]=Math.random()*2-1;
-  let s=AC.createBufferSource();s.buffer=b;s.loop=true;
-  s.playbackRate.setValueAtTime(1.6,t0);
-  s.playbackRate.exponentialRampToValueAtTime(0.45,t0+2.0);
-  let f=AC.createBiquadFilter();f.type='bandpass';f.Q.value=6.5;
-  f.frequency.setValueAtTime(1020,t0);f.frequency.exponentialRampToValueAtTime(330,t0+2.0);
-  let g=AC.createGain();
-  g.gain.setValueAtTime(0.0001,t0);
-  g.gain.linearRampToValueAtTime(0.100,t0+0.10);
-  g.gain.linearRampToValueAtTime(0.022,t0+0.36);   // the hang, while you re-grip
-  g.gain.linearRampToValueAtTime(0.125,t0+0.72);   // the heave
-  g.gain.linearRampToValueAtTime(0.085,t0+1.30);
-  g.gain.linearRampToValueAtTime(0.040,t0+1.72);
-  g.gain.exponentialRampToValueAtTime(0.0001,t0+2.05);
-  s.connect(f);f.connect(g);cutPan(g,0.15);s.start(t0);s.stop(t0+2.1);
-  /* deep wood groan under it */
-  let o=AC.createOscillator(),og=AC.createGain(),of=AC.createBiquadFilter();
-  o.type='sawtooth';o.frequency.setValueAtTime(64,t0);o.frequency.exponentialRampToValueAtTime(38,t0+1.9);
-  of.type='lowpass';of.frequency.value=200;
-  og.gain.setValueAtTime(0.0001,t0);og.gain.linearRampToValueAtTime(0.095,t0+0.3);
-  og.gain.exponentialRampToValueAtTime(0.0001,t0+1.95);
-  o.connect(of);of.connect(og);og.connect(masterGain);o.start(t0);o.stop(t0+2.0);
-  /* iron hinge complaint */
-  let o2=AC.createOscillator(),g2=AC.createGain(),f2=AC.createBiquadFilter();
-  o2.type='triangle';o2.frequency.setValueAtTime(1180,t0+0.18);
-  o2.frequency.exponentialRampToValueAtTime(400,t0+1.7);
-  let vib=AC.createOscillator(),vg=AC.createGain();vib.frequency.value=6.5;vg.gain.value=26;
-  vib.connect(vg);vg.connect(o2.frequency);
-  f2.type='bandpass';f2.frequency.value=800;f2.Q.value=3;
-  g2.gain.setValueAtTime(0.0001,t0+0.18);g2.gain.linearRampToValueAtTime(0.024,t0+0.4);
-  g2.gain.exponentialRampToValueAtTime(0.0001,t0+1.75);
-  o2.connect(f2);f2.connect(g2);cutPan(g2,0.2);
-  vib.start(t0);vib.stop(t0+1.85);o2.start(t0+0.18);o2.stop(t0+1.8);
+  const t0=AC.currentTime,D=CUT_T.OPEN-CUT_T.PULL;
+  const w=(x)=>(cutDoorAngle(x+0.004)-cutDoorAngle(x-0.004))/(0.008*D)/0.62;     // 1 = as fast as it ever turns
+  cutPlay(cut&&cut.creak||cutCreakBuf(),t0,0.31,-0.18);
+  /* the weight of it: boards groaning, and the foot dragging over the stone */
+  const o=AC.createOscillator(),of=AC.createBiquadFilter(),og=AC.createGain();
+  const s=AC.createBufferSource(),sf=AC.createBiquadFilter(),sg=AC.createGain();
+  o.type='sawtooth';of.type='lowpass';of.frequency.value=520;s.buffer=cutNoiseBuf(1.1);s.loop=true;
+  sf.type='bandpass';sf.frequency.value=430;sf.Q.value=0.8;
+  og.gain.setValueAtTime(0.0001,t0);sg.gain.setValueAtTime(0.0001,t0);o.frequency.setValueAtTime(58,t0);
+  for(let i=1;i<=40;i++){
+    const x=i/40,v=cutClamp(w(x),0,1),at=t0+x*D;
+    og.gain.linearRampToValueAtTime(0.0001+0.085*v,at);sg.gain.linearRampToValueAtTime(0.0001+0.15*v,at);
+    o.frequency.linearRampToValueAtTime(52+34*v,at);
+  }
+  og.gain.linearRampToValueAtTime(0.0001,t0+D+0.1);sg.gain.linearRampToValueAtTime(0.0001,t0+D+0.1);
+  o.connect(of);of.connect(og);cutPan(og,-0.1);s.connect(sf);sf.connect(sg);cutPan(sg,0);
+  o.start(t0);s.start(t0);o.stop(t0+D+0.15);s.stop(t0+D+0.15);
+  cutAudioNodes.push(o,s);cutAudioGains.push(og,sg);
+}
+function cutCreakBuf(){
+  const D=CUT_T.OPEN-CUT_T.PULL;
+  return cutGrind(D,x=>(cutDoorAngle(x+0.004)-cutDoorAngle(x-0.004))/(0.008*D)/0.62,1,9,255);
 }
 /* the leaf coming to rest against the stop */
 function cutDoorStop(){
   if(!audioStarted)return;
   const t0=AC.currentTime;
-  let o=AC.createOscillator(),g=AC.createGain(),f=AC.createBiquadFilter();
-  o.type='sine';o.frequency.setValueAtTime(104,t0);o.frequency.exponentialRampToValueAtTime(44,t0+0.14);
-  f.type='lowpass';f.frequency.value=240;
-  g.gain.setValueAtTime(0.0001,t0);g.gain.linearRampToValueAtTime(0.10,t0+0.012);
-  g.gain.exponentialRampToValueAtTime(0.0001,t0+0.42);
-  o.connect(f);f.connect(g);cutPan(g,-0.15);o.start(t0);o.stop(t0+0.46);
-  let s=AC.createBufferSource();s.buffer=cutNoiseBuf(0.09);
-  let sf=AC.createBiquadFilter();sf.type='lowpass';sf.frequency.value=900;
-  let sg=AC.createGain();sg.gain.setValueAtTime(0.03,t0);sg.gain.exponentialRampToValueAtTime(0.0001,t0+0.1);
-  s.connect(sf);sf.connect(sg);cutPan(sg,-0.15);s.start(t0);s.stop(t0+0.13);
+  cutPing(t0,0.50,'sine',104,42,0.22,0.005,-0.2);
+  cutPing(t0,0.24,'triangle',245,135,0.24,0.003,-0.2);
+  cutPuff(t0,0.13,'bandpass',540,280,0.9,0.50,0.002,-0.2);
+  cutPuff(t0+0.09,0.20,'bandpass',1500,900,1.5,0.045,0.004,-0.2);      // ironwork shivering after it
 }
+/* the light getting out: a warm chord and moving air that come up with the gap
+   and carry you over the step */
 function cutWarmSwell(){
   if(!audioStarted)return;
-  const t0=AC.currentTime;
-  let s=AC.createBufferSource();s.buffer=cutNoiseBuf(1.4);
-  let f=AC.createBiquadFilter();f.type='lowpass';f.frequency.setValueAtTime(300,t0);
-  f.frequency.exponentialRampToValueAtTime(900,t0+0.8);
-  let g=AC.createGain();
-  g.gain.setValueAtTime(0.0001,t0);g.gain.linearRampToValueAtTime(0.1,t0+0.6);
-  g.gain.exponentialRampToValueAtTime(0.0001,t0+1.3);
-  s.connect(f);f.connect(g);g.connect(masterGain);s.start(t0);s.stop(t0+1.4);
-  /* the hall's own room tone arriving under it */
-  let o=AC.createOscillator(),og=AC.createGain(),of=AC.createBiquadFilter();
-  o.type='sine';o.frequency.value=110;
-  of.type='lowpass';of.frequency.value=260;
-  og.gain.setValueAtTime(0.0001,t0);og.gain.linearRampToValueAtTime(0.03,t0+0.7);
-  og.gain.exponentialRampToValueAtTime(0.0001,t0+1.6);
-  o.connect(of);of.connect(og);og.connect(masterGain);o.start(t0);o.stop(t0+1.65);
+  const t0=AC.currentTime,D=CUT_T.END-CUT_T.PULL-0.55,top=t0+D-0.9;
+  const f=AC.createBiquadFilter(),g=AC.createGain();
+  f.type='lowpass';f.Q.value=0.5;f.frequency.setValueAtTime(300,t0);f.frequency.exponentialRampToValueAtTime(1500,top);
+  g.gain.setValueAtTime(0.0001,t0);g.gain.exponentialRampToValueAtTime(0.055,t0+D*0.5);g.gain.linearRampToValueAtTime(0.115,top);g.gain.linearRampToValueAtTime(0.0001,t0+D);
+  f.connect(g);g.connect(masterGain);
+  for(const[fq,v]of[[110,0.6],[164.8,0.5],[220,0.45],[277.2,0.35],[329.6,0.35],[554.4,0.14]])for(const dt of[-1,1]){
+    const o=AC.createOscillator(),og=AC.createGain();o.type='triangle';o.frequency.value=fq*(1+dt*0.0022);og.gain.value=v*0.5;
+    o.connect(og);og.connect(f);o.start(t0);o.stop(t0+D+0.05);cutAudioNodes.push(o);
+  }
+  const s=AC.createBufferSource(),sf=AC.createBiquadFilter(),sg=AC.createGain();
+  s.buffer=cutNoiseBuf(1.4);s.loop=true;sf.type='bandpass';sf.Q.value=0.7;
+  sf.frequency.setValueAtTime(350,t0);sf.frequency.exponentialRampToValueAtTime(1100,top);
+  sg.gain.setValueAtTime(0.0001,t0);sg.gain.exponentialRampToValueAtTime(0.10,top);sg.gain.linearRampToValueAtTime(0.0001,t0+D);
+  s.connect(sf);sf.connect(sg);sg.connect(masterGain);s.start(t0);s.stop(t0+D+0.05);
+  cutAudioNodes.push(s);cutAudioGains.push(g,sg);
 }
 /* ==================== END INTRO CUTSCENE ==================== */
 
@@ -8197,6 +8692,7 @@ function tickFrame(ts=0){
   if(!LOW_DETAIL&&_frameAvg>22)LOW_DETAIL=true;
   else if(LOW_DETAIL&&_frameAvg<15)LOW_DETAIL=false;
   let now=performance.now();
+  try{padPoll(_lastDt);}catch(e){if(!_padErrShown){_padErrShown=true;console.error('[coldmere] gamepad poll',e);}}
   updateCRTThreat();
   if(!bootDone&&drawBoot(now)){requestAnimationFrame(tick);return;}
   // Cursor: show when not actively playing (title, pause, gameover, overlay)
@@ -8314,6 +8810,161 @@ function simStep(now){
   }
 }
 
+/* ══════════════ GAMEPAD (2026-12-18) ══════════════
+   Standard mapping, polled from tickFrame(); the most recently used pad wins and
+   keyboard + mouse keep working alongside.
+     play     LS move (analog) · RS look (sensitivity + invert in Settings) ·
+              A interact · Y / View map · Menu pause
+     menus    the canvas menus (title, pause, death, victory) get a pad cursor that
+              rides menuMouseX/Y, so the mouse-hover highlight IS the pad highlight;
+              A runs the same menuAction() a click does, B / Menu back out of pause.
+              DOM overlays (How to Play, Settings, Leaderboards, Exit): D-pad walks
+              the controls, left/right moves a slider, A clicks, B / Menu closes.
+     cutscene any face button is SPACE (first press shows the tip, the next skips)
+   A button held across a surface change is ignored until released, so the A that
+   picks Resume never interacts with a candle. Virtual buttons 20-23 = left stick
+   up/down/left/right (menus only). */
+const PAD_DZ=0.18;
+let _padErrShown=false;
+let padMoveX=0,padMoveY=0,padPrev=[],padStale=new Set(),padWas='',padSel=0,padRep={b:-1,t:0},padGp=null,padUsedAt=-1e9;
+const PAD_DIR={12:-1,14:-1,20:-1,22:-1,13:1,15:1,21:1,23:1};
+function padStick(x,y){const m=Math.hypot(x,y);if(m<PAD_DZ)return[0,0];const k=Math.min(1,(m-PAD_DZ)/(1-PAD_DZ))/m;return[x*k,y*k];}
+function padExitOpen(){const ov=document.getElementById('gl-exit-confirm');return !!ov&&ov.style.display==='flex';}
+function padCanvasBtns(){
+  return gameState===GS.TITLE?titleBtns:gameState===GS.PAUSED?pauseBtns:
+         gameState===GS.GAMEOVER?deathBtns:gameState===GS.VICTORY?victoryBtns:[];
+}
+function padSurface(){
+  if(!bootDone)return'boot';
+  if(padExitOpen())return'exit';
+  if(overlayOpen)return'overlay';
+  if(gameState===GS.CUTSCENE||gameState===GS.ESCAPE)return'cut';
+  if(gameState===GS.PLAYING)return'play';
+  if(gameState===GS.STAIRCASE)return'none';
+  return'canvas:'+gameState+(pauseConfirm?'c':'');
+}
+function padOverlayEl(){
+  if(padExitOpen())return document.getElementById('gl-exit-confirm');
+  const l=document.querySelectorAll('.cm-overlay');
+  for(let i=0;i<l.length;i++)if(l[i].style.display==='block')return l[i];
+  return null;
+}
+function padControls(el){
+  return el?[].slice.call(el.querySelectorAll('button,input[type=range]')).filter(c=>c.offsetParent!==null&&!c.disabled):[];
+}
+let padFocusEl=null;
+function padFocus(c){
+  if(!c)return;
+  if(padFocusEl)padFocusEl.classList.remove('pad-focus');
+  padFocusEl=c;c.classList.add('pad-focus');
+  try{c.focus({preventScroll:false});}catch(e){}
+}
+function padDomPress(i){
+  const el=padOverlayEl(),list=padControls(el);
+  let at=list.indexOf(padFocusEl);
+  if(PAD_DIR[i]){
+    const cur=list[at];
+    if(cur&&cur.type==='range'&&(i===14||i===15||i===22||i===23)){
+      cur.value=Math.max(+cur.min,Math.min(+cur.max,+cur.value+PAD_DIR[i]*5));
+      cur.dispatchEvent(new Event('input',{bubbles:true}));
+      return;
+    }
+    if(list.length)padFocus(at<0?list[0]:list[(at+PAD_DIR[i]+list.length)%list.length]);
+  }else if(i===0){
+    if(at<0)padFocus(list[0]);
+    else if(list[at].tagName==='BUTTON')list[at].click();
+  }else if(i===1||i===9){
+    if(padExitOpen())document.getElementById('gl-exit-no').click();
+    else closeOverlay();
+  }
+}
+function padCanvasPress(i){
+  const list=padCanvasBtns();
+  if(PAD_DIR[i]){if(list.length)padSel=(padSel+PAD_DIR[i]+list.length)%list.length;}
+  else if(i===0){if(list[padSel])menuAction(list[padSel]);}
+  else if((i===1||i===9)&&gameState===GS.PAUSED)menuAction({action:pauseConfirm?'cancelLeave':'resume'});
+}
+function padRumble(a){
+  const g=padGp;
+  if(!g||!g.vibrationActuator||performance.now()-padUsedAt>15000)return;
+  try{const p=g.vibrationActuator.playEffect('dual-rumble',{duration:Math.round(120+380*a),strongMagnitude:a*0.8,weakMagnitude:Math.min(1,a)});if(p&&p.catch)p.catch(()=>{});}catch(e){}
+}
+function padPoll(dtMs){
+  const l=navigator.getGamepads?navigator.getGamepads():[];
+  let gp=null;
+  for(let i=0;i<(l?l.length:0);i++){const g=l[i];if(g&&g.connected&&(!gp||g.timestamp>gp.timestamp))gp=g;}
+  padGp=gp;
+  const root=document.documentElement;
+  if(!!gp!==root.classList.contains('cm-padconn')){root.classList.toggle('cm-padconn',!!gp);syncHtp();}
+  padMoveX=padMoveY=0;
+  if(!gp&&!padPrev.length)return;
+  const now=performance.now(),surf=padSurface();
+  const btn=gp?gp.buttons.map(b=>!!b&&(b.pressed||b.value>0.5)):[];
+  let lx=0,ly=0,rx=0,ry=0;
+  if(gp){
+    [lx,ly]=padStick(gp.axes[0]||0,gp.axes[1]||0);[rx,ry]=padStick(gp.axes[2]||0,gp.axes[3]||0);
+    // left stick as a D-pad on menus: dominant axis past a firm push, with hysteresis
+    const ax=gp.axes[0]||0,ay=gp.axes[1]||0,was=padPrev[20]||padPrev[21]||padPrev[22]||padPrev[23];
+    const on=Math.max(Math.abs(ax),Math.abs(ay))>(was?0.35:0.55),vert=Math.abs(ay)>=Math.abs(ax);
+    btn[20]=on&&vert&&ay<0;btn[21]=on&&vert&&ay>0;btn[22]=on&&!vert&&ax<0;btn[23]=on&&!vert&&ax>0;
+  }
+  if(btn.some(Boolean)||lx||ly||rx||ry){padUsedAt=now;root.classList.add('cm-pad');}
+  if(surf!==padWas){
+    padStale=new Set();for(let i=0;i<btn.length;i++)if(btn[i])padStale.add(i);
+    padRep.b=-1;padSel=0;padWas=surf;
+    if(surf==='overlay'||surf==='exit'){
+      const list=padControls(padOverlayEl());
+      padFocus(surf==='exit'?document.getElementById('gl-exit-no'):list[0]);
+    }
+  }
+  for(let i=0;i<btn.length;i++)if(!btn[i])padStale.delete(i);
+  const edge=i=>btn[i]&&!padPrev[i]&&!padStale.has(i);
+  for(let i=0;i<btn.length;i++)if(edge(i)&&i<16)ensureAudio();
+
+  if(surf==='boot'){if(btn.some((b,i)=>edge(i)))skipBoot();}
+  else if(surf==='play'){
+    padMoveX=lx;padMoveY=ly;
+    if(rx||ry){
+      const dt=Math.min(0.05,(dtMs||16.7)/1000),rate=PAD_LOOK_RATE*padLookMul*dt;
+      const da=Math.sign(rx)*rx*rx*rate;
+      curAngle+=da;_mouseDeltaX+=da/MOUSE_SENS;   // the map's turn sway reads the mouse total
+      const dp=Math.sign(ry)*ry*ry*rate*CH*0.55*(padInvert?-1:1);
+      curPitch=Math.max(-PITCH_LIMIT,Math.min(PITCH_LIMIT,curPitch-dp));
+    }
+    if(edge(0))tryInteract();
+    if(edge(3)||edge(8))showMap=!showMap;
+    if(edge(9)){gameState=GS.PAUSED;if(document.pointerLockElement)document.exitPointerLock();}
+  }else if(surf==='cut'){
+    for(const i of [0,1,2,3,9])if(edge(i)){
+      document.dispatchEvent(new KeyboardEvent('keydown',{key:' ',code:'Space',bubbles:true,cancelable:true}));break;
+    }
+  }else if(surf==='overlay'||surf==='exit'||surf.startsWith('canvas')){
+    const press=surf.startsWith('canvas')?padCanvasPress:padDomPress;
+    for(let i=0;i<btn.length;i++){
+      if(!edge(i))continue;
+      press(i);
+      if(PAD_DIR[i])padRep={b:i,t:now+400};
+      if(padSurface()!==surf)break;
+    }
+    if(padRep.b>=0){
+      if(!btn[padRep.b]||padSurface()!==surf)padRep.b=-1;
+      else if(now>=padRep.t){press(padRep.b);padRep.t=now+110;}
+    }
+    if(surf==='overlay'&&ry){const el=padOverlayEl();if(el)el.scrollTop+=ry*14;}   // long pages: RS scrolls
+  }
+  // the canvas menus highlight whatever sits under menuMouseX/Y: park it on the pad's pick
+  if(surf.startsWith('canvas')&&padActive()){
+    const list=padCanvasBtns();
+    if(list.length){const b=list[Math.min(padSel,list.length-1)];menuMouseX=b.x+b.w/2;menuMouseY=b.y+b.h/2;}
+  }
+  padPrev=btn;
+}
+window.addEventListener('gamepadconnected',function(){document.documentElement.classList.add('cm-padconn');syncHtp();});
+window.addEventListener('gamepaddisconnected',function(){document.documentElement.classList.toggle('cm-padconn',padConnected());syncHtp();});
+// a real key press or mouse move hands the prompts back to the keyboard
+document.addEventListener('keydown',function(e){if(e.isTrusted)document.documentElement.classList.remove('cm-pad');},true);
+document.addEventListener('mousemove',function(e){if(e.isTrusted&&(e.movementX||e.movementY))document.documentElement.classList.remove('cm-pad');},true);
+
 document.addEventListener('keydown',function(e){
   ensureAudio();
   if(gameState===GS.CUTSCENE){cutKeyDown(e);return;}
@@ -8349,6 +9000,8 @@ document.addEventListener('keyup',function(e){
   else if(e.key==='a'||e.key==='A')keys.strafeLeft=false;
   else if(e.key==='d'||e.key==='D')keys.strafeRight=false;
 });
+// alt-tab while holding W: the keyup goes to another window, so drop every held key on blur
+window.addEventListener('blur',function(){keys.forward=keys.back=keys.strafeLeft=keys.strafeRight=false;});
 
 generateValidMaze();buildWalkableCache();resetExploredMap();respawnPlayer();respawnEntity();updateFog();
 requestAnimationFrame(tick);

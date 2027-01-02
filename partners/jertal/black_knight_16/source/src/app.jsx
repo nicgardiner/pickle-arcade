@@ -10,7 +10,9 @@ import { CombatScreen } from './combat.jsx';
 import * as S from './screens.jsx';
 
 // ── Storage (same keys as 1.x, so settings, bestiary and runs carry over) ──
-const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(k, JSON.stringify(v)); } catch {} }, del: k => { try { localStorage.removeItem(k); } catch {} } };
+// The test build keeps its own copy, so trying things out never touches a real run.
+const K = __DEV__ ? 'dev_' : '';
+const store = { get: (k, d) => { try { return JSON.parse(localStorage.getItem(K + k)) ?? d; } catch { return d; } }, set: (k, v) => { try { localStorage.setItem(K + k, JSON.stringify(v)); } catch {} }, del: k => { try { localStorage.removeItem(K + k); } catch {} } };
 const loadRun = () => { const r = migrate(store.get('bk_save', null)); return r && r.player?.weapon && !['title', 'intro', 'class', 'pact', 'gameover', 'victory', 'bestiary'].includes(r.screen) ? r : null; };
 const vol = v => (typeof v === 'number' && v >= 0 && v <= 1 ? v : 0.5);
 const SET = { sfx: 0.8, music: 0.5, reduceMotion: matchMedia('(prefers-reduced-motion: reduce)').matches, brightness: 1, lang: 'en', ...store.get('bk_settings', {}) }; SET.sfx = vol(SET.sfx); SET.music = vol(SET.music);
@@ -53,7 +55,7 @@ function Settings({ set, change, onClose, onQuit, playing }) {
     {playing && <div className="row foot"><Btn quiet onClick={onQuit}>{T('Save and quit to title', 'Salvar e voltar ao título')}</Btn></div>}
   </Modal>;
 }
-/** Hidden test menu: Ctrl+Shift+D. */
+/** Test menu: Ctrl+Shift+D. Only in the test build (npm run dev), never in the player's game. */
 function Dev({ go, onClose, begin }) {
   const [f, setF] = useState(1), F = FLOORS[f];
   return <Modal wide title="Dev menu" onClose={onClose}><div className="dev"><p>{[1, 2, 3, 4, 5, 6].map(k => <button key={k} className={k === f ? 'on' : ''} onClick={() => setF(k)}>Floor {k}</button>)}</p>
@@ -91,7 +93,7 @@ function App() {
     return () => { removeEventListener('pointerdown', wake); removeEventListener('keydown', wake); document.removeEventListener('visibilitychange', hide); };
   }, []);
   useEffect(() => {
-    const k = e => { if (e.ctrlKey && e.shiftKey && e.code === 'KeyD') { e.preventDefault(); setOpen('dev'); } else if (e.key === 'Escape' && !open && !document.querySelector('.modal')) setOpen('settings'); };
+    const k = e => { if (__DEV__ && e.ctrlKey && e.shiftKey && e.code === 'KeyD') { e.preventDefault(); setOpen('dev'); } else if (e.key === 'Escape' && !open && !document.querySelector('.modal')) setOpen('settings'); };
     addEventListener('keydown', k); return () => removeEventListener('keydown', k);
   }, [open]);
   useEffect(() => { glChip(s.screen === 'title'); if (s.screen !== 'title') scrollTo(0, 0); }, [s.screen]);
@@ -107,7 +109,7 @@ function App() {
     {s.screen !== 'title' && <div className="corner">{inRun && s.screen !== 'map' && <span className="hud"><span><Icon i="heart" />{hp}/{s.player.maxHp}</span><span><Icon i="coin" />{s.player.gold}</span></span>}{inRun && <button type="button" onClick={() => setOpen('deck')}><Icon i="cards" />{T('Deck', 'Baralho')} {s.player.deck.length}</button>}<button type="button" onClick={() => setOpen('settings')} aria-label={T('Settings', 'Configurações')}><Icon i="gear" /></button></div>}
     {open === 'deck' && <Modal wide title={T('Your deck', 'Seu baralho')} onClose={() => setOpen(null)}><CardGrid deck={s.player.deck} /></Modal>}
     {open === 'settings' && <Settings set={set} change={change} onClose={() => setOpen(null)} playing={inRun} onQuit={() => { setOpen(null); go('TITLE'); }} />}
-    {open === 'dev' && <Dev go={go} onClose={() => setOpen(null)} begin={() => { if (!s.player.weapon) { go('NEW'); go('CLASS', { id: 'sword' }); go('PACT', { id: 'blood' }); } }} />}
+    {__DEV__ && open === 'dev' && <Dev go={go} onClose={() => setOpen(null)} begin={() => { if (!s.player.weapon) { go('NEW'); go('CLASS', { id: 'sword' }); go('PACT', { id: 'blood' }); } }} />}
   </>;
 }
 

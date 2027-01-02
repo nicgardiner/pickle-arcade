@@ -12,6 +12,7 @@
 
 ## Done
 - 2026-12-30 — monster fairness pass: every heavy hit has a wind-up, locked lunge and recovery (sound + pose); 1 s mercy between heavy blows; per-monster fixes (ghoul breath, soldier pack of 3, Ranger sniff, giant/Gashadokuro respect flash-powder, Hands kick-off, lantern stare, no spawns in view); new Mortimer lines
+- 2026-12-26 — New dark default cover, with a mummy in the doorway
 - 2026-10-24 — lantern toggle is free: `D.lantern.relightCost` 0 (was 0.05 per relight, also hit on bat-snuff relights); only burning drains oil; F help text updated
 - 2026-10-03 — source of truth moved here from Nic's private `_dev/roblins/` (partner portal); `node partners/build.mjs jertal roblins` reproduces the shipped `roblins.html` byte-for-byte
 - 2026-10-03 — library room browser (LobbySDK discovery only): Crew page has a Public crew checkbox (default on; session only) and an Open crews list; a public, live, non-full host advertises its bare code under `roblins`
@@ -66,4 +67,4 @@ torches; sand/sandstone footstep sounds; cap Knight-spot retries; treasureSpot d
 MEDIUM: auto-drop tools when lifting two-handed loot; `buy` with full hands → put it on deck; prune dead monsters from state.monsters.
 
 Achievement / stat ids must stay in step with `entry.json` (`npm test` checks both directions).
-`GOBDEV.capture` posts to 127.0.0.1:8178 — a dev hook, only when called. Nic's Electron harness + cover pipeline stayed in his `_dev/roblins/`.
+`GOBDEV.capture` posts to 127.0.0.1:8178 — a dev hook, only when called. Nic's Electron harness + cover pipeline is in `work/` on his machine (not committed).

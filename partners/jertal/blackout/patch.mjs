@@ -15,6 +15,12 @@ rep(`<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min
 for (const f of ['postprocessing/EffectComposer', 'postprocessing/RenderPass', 'postprocessing/ShaderPass', 'shaders/CopyShader', 'shaders/LuminosityHighPassShader', 'postprocessing/UnrealBloomPass'])
   rep(`https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/${f}.js`, `./vendor/three-0.128.0/examples/js/${f}.js`);
 
+// the loading screen carries the developer's name, in the boot screen's own pixel lettering
+rep(`(STYLES[style] || STYLES.power)(root);\n`, `(STYLES[style] || STYLES.power)(root);
+    var by = scaled(pix('A GAME BY JERTAL', 'bold 9px Consolas, monospace', { terminal: '#5dff8a', bloom: '#9ad84a' }[style] || '#f2c230', 1), unit(root));
+    by.style.cssText += ';position:absolute;left:3vw;bottom:4vh'; root.appendChild(by);
+`);
+
 // styles: exit button + confirm (the pause panel's look), player chip, and the --ui zoom for the DOM HUD and
 // panels on 1440p / 4K (the 3D view fills the window; world-tracked tags/prompts stay unzoomed)
 rep(`</style>\n</head>`, `/* Pickle Game Library */
@@ -134,6 +140,42 @@ rep(`    if (it.id === 'name') return \`<div class="tv-h">Your call sign</div>\`
       return \`<div class="tv-h">\${tvEsc(r.hostName)}'s room</div>\` + tvTags([['OPEN', 'amb'], 'PUBLIC']) + tvKv('CODE', tvEsc(r.peerId)) + tvKv('GAME VERSION', NET_VERSION) +
         \`<div class="tv-note">Everyone needs the same version of the game.</div><div class="tv-act"><button data-act="net-room" data-id="\${tvEsc(r.peerId)}" data-primary>JOIN</button><button data-act="net-rooms">REFRESH</button></div>\`; }
     if (it.id === 'name') return \`<div class="tv-h">Your call sign</div>\``);
+
+// ---- audio stutter (2026-12-23; carry these into your source): a busy PC cut holes in the sound.
+// music is written 1.2 s ahead (was 0.25). MUSIC.wrote remembers the steps not heard yet, so when the mode changes (into a run,
+// dying, the intro) they are taken back and the new mode starts on the next step, as quickly as before
+rep(`heat: 0, chase: 0, search: 0, dead: false };`, `heat: 0, chase: 0, search: 0, dead: false, wrote: [], src: null, at: {} };`);
+rep(`    o.connect(f); o.start(t); o.stop(end);\n  });`, `    o.connect(f); o.start(t); o.stop(end); MUSIC.src?.push(o);\n  });`);
+rep(`o.connect(g); g.connect(out); o.start(t); o.stop(t + 0.4); }`, `o.connect(g); g.connect(out); o.start(t); o.stop(t + 0.4); MUSIC.src?.push(o); }`);
+rep(`  src.start(t, Math.random() * 0.5);\n  src.stop(t + dur + 0.05);\n`, `  src.start(t, Math.random() * 0.5);\n  src.stop(t + dur + 0.05);\n  MUSIC.src?.push(src);\n`);
+rep(`trem.start(t); trem.stop(end);`, `trem.start(t); trem.stop(end); MUSIC.src?.push(o, trem);`);
+rep(`  if (S.mode !== MUSIC.mode) { MUSIC.mode = S.mode; MUSIC.step = 0; }`, `  if (S.mode !== MUSIC.mode) {
+    MUSIC.mode = S.mode; MUSIC.step = 0;
+    const i = MUSIC.wrote.findIndex(w => w.t >= now + 0.05);
+    if (i >= 0) { MUSIC.next = MUSIC.wrote[i].t; for (const w of MUSIC.wrote.splice(i)) for (const s of w.src) s.stop(); }
+  }`);
+rep(`  while (MUSIC.next < now + 0.25) { playStep(S.mode, MUSIC.step, MUSIC.next, e8); MUSIC.step++; MUSIC.next += e8; }`,
+`  MUSIC.wrote = MUSIC.wrote.filter(w => w.t >= now);
+  while (MUSIC.next < now + 1.2) {
+    MUSIC.src = []; playStep(S.mode, MUSIC.step, MUSIC.next, e8);
+    MUSIC.wrote.push({ t: MUSIC.next, src: MUSIC.src }); MUSIC.src = null; MUSIC.step++; MUSIC.next += e8;
+  }`);
+// levels are written only when they move, not 20 times a second
+rep(`set = (k, v, tc = 1.2) => L[k].gain.setTargetAtTime(v, now, tc);`, `set = (k, v, tc = 1.2, p = L[k].gain) => {
+    if (v < 0.002) v = 0;
+    if (Math.abs(v - MUSIC.at[k]) <= 0.002) return;
+    MUSIC.at[k] = v; p.setTargetAtTime(v, now, tc); };`);
+rep(`  audio.muffle.frequency.setTargetAtTime(game.paused ? 900 : 20000, now, 0.15);`, `  set('muffle', game.paused ? 900 : 20000, 0.15, audio.muffle.frequency);`);
+// the 17 room beds and the drone always ran, at volume 0: a silent one is unplugged once its fade is long over
+rep(`function musicTick() {`, `function muPark(g, to, on, now) {
+  if (on) { g.idle = now; if (g.off) { g.off = false; g.connect(to); } }
+  else if (!g.off && now - (g.idle || -99) > 16) { g.off = true; g.disconnect(); }
+}
+function musicTick() {`);
+rep(`  set('eerie', S.mode === 'facility' ? 0.9 : 0, 2);`, `  muPark(L.drone, audio.musicBus, S.mode === 'facility', now);
+  set('eerie', S.mode === 'facility' ? 0.9 : 0, 2);`);
+rep(`    g.gain.setTargetAtTime(on ? 1 : 0, now, 1.2);   // areas`, `    muPark(g, audio.ambBus, on, now);
+    if (on !== !!g.on) { g.on = on; g.gain.setTargetAtTime(on ? 1 : 0, now, 1.2); }   // areas`);
 
 // stats & achievements: derived from the operator file every time the game saves it, so they back-fill from
 // an existing save. Max across the three files (keepMax). dmWins is already counted only for the local winner.

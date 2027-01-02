@@ -135,6 +135,77 @@ button.btn-pulse::after{border:2px solid rgba(0,255,136,0.85);animation:btnRing 
 </style>
 </head>
 <body>
+<!-- SPLASH (generated: _dev/splash) -->
+<style>
+#splash { --s: clamp(7px, min(1vw, 1.7778vh), 40px); position: fixed; inset: 0; z-index: 2147483000; overflow: hidden; cursor: none; display: grid; place-items: center; transform: none; font: 400 var(--s)/1 system-ui, sans-serif; background: radial-gradient(circle at 50% 50%, #3a2410, #090502 80%); }
+#splash * { box-sizing: border-box; margin: 0; padding: 0; }
+#splash .sp-box { position: relative; font-size: calc(var(--s) * 1.5); }
+#splash .sp-box * { position: absolute; display: block; max-width: none; max-height: none; min-width: 0; overflow: visible; }
+#splash .sp-by { position: absolute; left: 0; right: 0; top: 66%; text-align: center; white-space: nowrap; font: 600 max(16px, calc(var(--s) * 1.35))/1.2 system-ui, sans-serif; }
+#splash.go { animation: sp-out .22s ease-in both; }
+@keyframes sp-out { to { opacity: 0; } }
+@keyframes sp-spin { to { transform: rotate(1turn); } }
+@keyframes sp-bob { 0%, 100% { transform: translateY(.3em); } 50% { transform: translateY(-.3em); } }
+@keyframes sp-blink { 50% { opacity: .15; } }
+#splash .sp-lv{animation:spk-lv 1.2s cubic-bezier(.7,0,.3,1) infinite}#splash .sp-o1{animation:spk-o1 1.2s step-end infinite}#splash .sp-o2{animation:spk-o2 1.2s step-end infinite}
+@keyframes spk-lv{0%,30%{transform:translateY(1.100em)}42%,80%{transform:none}92%,100%{transform:translateY(1.100em)}}@keyframes spk-o1{0%{opacity:1}40%{opacity:0}90%{opacity:1}}@keyframes spk-o2{0%{opacity:0}40%{opacity:1}90%{opacity:0}}
+#splash .sp-by { font-family:'Courier New',monospace;font-weight:700;letter-spacing:.14em;color:#ff9a26 }
+</style>
+<div id="splash" data-min="1000" data-out="230" role="status" aria-label="Loading"><div class="sp-box" style="width:6em;height:8em"><svg  viewBox="0 0 44 74" style="left:0.8em;top:0.2em;width:4.4em;height:7.4em;"><rect x="1" y="1" width="42" height="72" fill="#4b4037" rx="4" stroke="#1c1510" stroke-width="2"/><rect x="14" y="22" width="16" height="34" fill="#17110c" rx="3"/><circle cx="7" cy="7" r="1.6" fill="#1c1510" /><circle cx="37" cy="7" r="1.6" fill="#1c1510" /><circle cx="7" cy="67" r="1.6" fill="#1c1510" /><circle cx="37" cy="67" r="1.6" fill="#1c1510" /></svg><i class="sp-o1" style="left:2.5em;top:1em;width:1em;height:0.7em;background:#ff8c00;border-radius:.2em;box-shadow:0 0 1em #ff8c00"></i><i class="sp-o2" style="left:2.5em;top:1em;width:1em;height:0.7em;background:#00ffaa;border-radius:.2em;box-shadow:0 0 1em #00ffaa"></i><svg class="sp-lv" viewBox="0 0 18 22" style="left:2.1em;top:2.4em;width:1.8em;height:2.2em;"><rect x="1" y="1" width="16" height="20" fill="#ff8c00" rx="3" stroke="#5a2f00" stroke-width="1.500"/><rect x="4" y="5" width="10" height="2" fill="#ffc27a" /><rect x="4" y="10" width="10" height="2" fill="#c96d00" /><rect x="4" y="15" width="10" height="2" fill="#c96d00" /></svg></div><p class="sp-by">Developed by Electricman</p></div>
+<script>
+// Loading screen core (same in every game; source: _dev/splash/core.js). The markup above is on screen from the first
+// paint and lifts by itself once the page has loaded and drawn a few frames (data-on="selector": also wait for that element;
+// data-manual: the game calls SPLASH.done()). CSS animations named sp-load* are progress: done() runs them quickly to their
+// end, adds .go (the fade), then removes everything after data-out ms. Any key, click or pad button skips the data-min
+// wait. While it is up no key, click or pad button reaches the game.
+window.SPLASH = (() => {
+  const el = document.getElementById('splash'), RUN = 200, eat = ['keydown', 'keyup', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend', 'wheel'];
+  let t0 = performance.now(), ready = false, skipped = false, going = false, loaded = false, n = 0, held = false, modal = null;
+  // Outside <body> (some games move everything in it into a scaled stage) and in the top layer (nothing draws above it).
+  const raise = () => { if (!el.showPopover) return; el.popover = 'manual'; if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); };
+  el.style.cssText += ';width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;padding:0';
+  document.documentElement.append(el);
+  raise();
+  requestAnimationFrame(() => { t0 = performance.now(); });
+  const pads = navigator.getGamepads ? navigator.getGamepads.bind(navigator) : () => [], pressed = () => [...pads()].some((p) => p && p.buttons.some((b) => b.pressed));
+  navigator.getGamepads = () => (SP.up || (held && (held = pressed())) ? [] : pads());   // a button held through the lift counts once let go
+  const hush = (e) => { e.stopImmediatePropagation(); if (e.type === 'keydown' || e.type === 'pointerdown') SP.skip(); };
+  const end = () => { if (!SP.up) return; held = pressed(); SP.up = false; for (const t of eat) removeEventListener(t, hush, true); el.remove(); };
+  const go = () => {
+    if (going || !ready) return;
+    const wait = skipped ? 0 : t0 + +el.dataset.min - performance.now();
+    if (wait > 0) return void setTimeout(go, wait);
+    going = true;
+    let run = 0;
+    for (const a of el.getAnimations({ subtree: true })) {
+      const left = /^sp-load/.test(a.animationName) ? a.effect.getComputedTiming().endTime - a.currentTime : 0;
+      if (left > RUN) { a.updatePlaybackRate(left / RUN); run = RUN; }
+    }
+    setTimeout(() => {
+      el.classList.add('go');
+      setTimeout(end, +el.dataset.out);
+    }, run);
+  };
+  const SP = { up: true, skip() { skipped = true; go(); }, done() { if (ready) return; ready = true; go(); }, end };
+  for (const t of eat) addEventListener(t, hush, { capture: true, passive: false });
+  if ('manual' in el.dataset) addEventListener('error', () => { if (!ready) end(); });   // a game that failed to start can't call done()
+  addEventListener('load', () => { loaded = true; });
+  addEventListener('DOMContentLoaded', () => setTimeout(() => { loaded = true; }, 2500));   // offline, a web font can hold 'load' back
+  requestAnimationFrame(function tick() {
+    if (!SP.up) return;
+    requestAnimationFrame(tick);
+    const m = document.querySelector('dialog:modal');   // a <dialog> the game opened meanwhile went on top: go back over it
+    if (m && m !== modal) { modal = m; raise(); }
+    if (!skipped && pressed()) SP.skip();
+    if ('manual' in el.dataset || !loaded) return;
+    if (el.dataset.on && performance.now() - t0 < 15000 && !document.querySelector(el.dataset.on)) return;
+    if (++n > 4) SP.done();
+  });
+  return SP;
+})();
+</script>
+<script>for (let i = 0; i < 4; i++) document.write('<scr' + 'ipt src="data:text/javascript,' + i + '"></scr' + 'ipt>');</script>
+<!-- /SPLASH -->
 <canvas id="gameCanvas"></canvas>
 <div id="ui">
   <div id="hud">
@@ -1123,6 +1194,7 @@ document.addEventListener('keyup',e=>{
     case 'KeyD':mR=false;break;
   }
 });
+window.addEventListener('blur',()=>{mF=mB=mL=mR=false;});   // alt-tab mid-stride: the keyup never arrives
 /* Look. Pointer lock hands us raw movementX/Y, and both Chrome and Electron
    occasionally deliver a garbage spike: a few hundred pixels in one event when the
    OS cursor is re-centred, when the window regains focus, or on the first event
@@ -1564,5 +1636,177 @@ startMenuBackdrop();
   });
 })();
 </script>
+<!-- PICKLE GAMEPAD START (Console Edition 2026-12-18). Self-contained controller support: talks to the game through
+     synthetic key/mouse events, button clicks, the DOM and the game's own top-level look/throw state (yaw, pitch,
+     yawObj, pitchObj, mouseHeld, throwTpBall, gameActive, paused, dying) — no edits elsewhere. After a fresh drop of
+     this game, paste this whole block back in just before </body>. Notes: _dev/console-2026-12-18/thirdparty-3d/REPORT.txt -->
+<style>
+html:not(.gp-has) .gp-only{display:none!important}
+html:not(.gp-pad) .gp-focus{outline:none!important}
+.gp-focus{outline:3px solid #fff!important;outline-offset:3px}
+#gp-sens{width:280px;max-width:60vw;height:6px;accent-color:#ff8c00;cursor:pointer}
+#gp-sensVal{font-size:17px;color:#fff;min-width:56px;text-align:left}
+#gp-invy{margin-top:0}
+#gp-ctl{display:flex;gap:12px;justify-content:center;flex-wrap:wrap}
+#gp-ctl button{margin-top:16px}
+#gp-ctl button.on{background:#ff8c00;color:#0a0500}
+</style>
+<script>
+(function(){
+'use strict';
+var html=document.documentElement,GP={has:false,active:false},$=function(id){return document.getElementById(id);};
+
+/* ── game config: Switch Hunter (first-person: left stick move, right stick look, A jump, hold/release RT throw,
+      X switch, Menu pause) ── */
+var padSens=100,invY=false,aiming=false;
+// A pad press is no user gesture, so the game's optional pointer-lock request is refused; it already plays on without
+// the lock, so keep that refusal out of the console.
+addEventListener('unhandledrejection',function(e){if(GP.active&&e.reason&&/pointer lock/i.test(e.reason.message||''))e.preventDefault();});
+try{var v=parseFloat(localStorage.getItem('switchhunter_pad_sens'));if(v>=10&&v<=200)padSens=v;invY=localStorage.getItem('switchhunter_pad_invy')==='1';}catch(e){}
+var CFG={
+  layer:function(){var ids=['gl-exit-confirm','sh-lb','ctrlPanel','setPanel','pauseScreen','overlay'];for(var i=0;i<ids.length;i++){var e=$(ids[i]);if(shown(e))return e;}return null;},
+  primary:function(L){return L.id==='gl-exit-confirm'?$('gl-exit-no'):L.id==='ctrlPanel'?$('ctrlClose'):null;},
+  // level-clear card has no buttons, only "CLICK TO CONTINUE": A is that click
+  accept:function(L){if(L.id!=='overlay')return false;window.dispatchEvent(new MouseEvent('mousedown',{bubbles:true,cancelable:true,button:0}));return true;},
+  onLayer:function(L){aiming=false;if(L&&L.id==='ctrlPanel'&&GP.has){ctlMode='pad';renderCtl();}},
+  play:function(c){
+    if(typeof gameActive==='undefined')return;
+    var m=Math.hypot(c.lx,c.ly),nx=m>0.25?c.lx/m:0,ny=m>0.25?c.ly/m:0;
+    hold('w','KeyW',c.hd(12)||ny<-0.38);hold('s','KeyS',c.hd(13)||ny>0.38);
+    hold('a','KeyA',c.hd(14)||nx<-0.38);hold('d','KeyD',c.hd(15)||nx>0.38);
+    if(c.dn(0))tap(' ','Space');                         // A = jump
+    if(c.dn(2))tap('e','KeyE');                          // X = activate switch
+    if(c.dn(9))tap('Escape','Escape');                   // Menu = pause
+    var live=gameActive&&!paused&&!dying;
+    var rm=Math.hypot(c.rx,c.ry);                        // right stick = look, same state the mouse-look writes
+    if(live&&rm>0.15){var k=Math.min(1,(rm-0.15)/0.85);k*=k;var a=3*padSens/100*c.dt*k/rm;
+      yaw-=c.rx*a;pitch-=c.ry*a*(invY?-1:1);pitch=Math.max(-1.4,Math.min(1.4,pitch));
+      yawObj.rotation.y=yaw;pitchObj.rotation.x=pitch;}
+    var rt=c.hd(7);                                      // hold RT = aim arc, release = throw (as hold/release click)
+    if(live&&rt&&!aiming){aiming=true;mouseHeld=true;}
+    else if(aiming&&!rt){aiming=false;if(mouseHeld){mouseHeld=false;if(live)throwTpBall();}}
+  },
+  swaps:[
+    ['#interact',[['[E]','[X]']]],
+    ['#overlay .info',[['press E to activate','press X to activate'],['Hold click to aim','Hold RT to aim'],['CLICK TO CONTINUE','PRESS A TO CONTINUE']]],
+    ['#pauseScreen .info.dim',[['Click Resume — or press ESC / P — to recapture the mouse.','Press ☰ or B to resume.']]]
+  ],
+  watch:['#overlay'],
+  onHas:function(){ctlMode='pad';renderCtl();}
+};
+// Settings: stick sensitivity + invert Y beside the mouse sensitivity, shown only with a pad.
+(function(){
+  var sr=$('sensRow');if(!sr)return;
+  var row=document.createElement('div');row.className='setRow gp-only';
+  row.innerHTML='<label for="gp-sens">STICK SENSITIVITY</label><div class="srLine"><input id="gp-sens" type="range" min="10" max="200" step="5"><span id="gp-sensVal"></span></div>';
+  var row2=document.createElement('div');row2.className='setRow gp-only';row2.innerHTML='<button id="gp-invy" class="sh-lb-open"></button>';
+  sr.parentNode.insertBefore(row,sr.nextSibling);sr.parentNode.insertBefore(row2,row.nextSibling);
+  var sl=$('gp-sens'),iv=$('gp-invy');
+  function sync(){sl.value=padSens;$('gp-sensVal').textContent=padSens+'%';iv.textContent='INVERT Y: '+(invY?'ON':'OFF');}
+  sl.addEventListener('input',function(){padSens=+sl.value;sync();try{localStorage.setItem('switchhunter_pad_sens',String(padSens));}catch(e){}});
+  iv.addEventListener('click',function(){invY=!invY;sync();try{localStorage.setItem('switchhunter_pad_invy',invY?'1':'0');}catch(e){}try{playUIClick();}catch(e){}});
+  sync();
+})();
+// Controls page (pause → CONTROLS): Keyboard & mouse | Controller toggle at the bottom of the list.
+var ctlMode='pad',list=$('ctrlList'),kbHTML=list?list.innerHTML:'',ctlRow=null;
+var padHTML=[['LEFT STICK','Move'],['RIGHT STICK','Look'],['A','Jump'],['HOLD RT','Aim the teleport arc'],['RELEASE RT','Throw the ball — you teleport where it lands'],['X','Activate a switch'],['☰ MENU','Pause / resume']]
+  .map(function(r){return '<div class="row"><span class="k">'+r[0]+'</span><span class="a">'+r[1]+'</span></div>';}).join('');
+if(list){
+  ctlRow=document.createElement('div');ctlRow.id='gp-ctl';ctlRow.className='gp-only';
+  ctlRow.innerHTML='<button class="sh-lb-open" data-ctl="kb">KEYBOARD &amp; MOUSE</button><button class="sh-lb-open" data-ctl="pad">CONTROLLER</button>';
+  list.parentNode.insertBefore(ctlRow,list.nextSibling);
+  ctlRow.addEventListener('click',function(e){var b=e.target.closest('[data-ctl]');if(b){ctlMode=b.getAttribute('data-ctl');renderCtl();try{playUIClick();}catch(err){}}});
+}
+function renderCtl(){
+  if(!list)return;var mode=GP.has&&ctlMode==='pad'?'pad':'kb';list.innerHTML=mode==='pad'?padHTML:kbHTML;
+  Array.prototype.forEach.call(ctlRow.querySelectorAll('[data-ctl]'),function(b){b.classList.toggle('on',b.getAttribute('data-ctl')===mode);});
+}
+
+/* ── shared pad core (same in every PICKLE GAMEPAD block) ── */
+function padsNow(){var a=[];try{var g=navigator.getGamepads?navigator.getGamepads():[];for(var i=0;i<g.length;i++)if(g[i]&&g[i].connected)a.push(g[i]);}catch(e){}return a;}
+function bp(p,i){var b=p.buttons[i];return !!b&&(b.pressed||b.value>0.5);}
+function axv(ps,i){var v=0;ps.forEach(function(p){var a=p.axes[i]||0;if(Math.abs(a)>Math.abs(v))v=a;});return v;}
+function shown(el){return !!el&&getComputedStyle(el).display!=='none';}
+function vis(el){return el.getClientRects().length>0&&!el.disabled&&getComputedStyle(el).visibility!=='hidden';}
+function key(k,code,down){document.body.dispatchEvent(new KeyboardEvent(down?'keydown':'keyup',{key:k,code:code,bubbles:true,cancelable:true}));}
+function tap(k,code){key(k,code,true);key(k,code,false);}
+var held={};
+function hold(k,code,on){if(on===(k in held))return;if(on)held[k]=code;else delete held[k];key(k,code,on);}
+function releaseAll(){for(var k in held)hold(k,held[k],false);}
+function swapEl(el,pairs){
+  if(GP.active){var h=el.innerHTML,n=h;pairs.forEach(function(p){n=n.split(p[0]).join(p[1]);});if(n!==h){el.__kb=h;el.innerHTML=n;el.__pad=el.innerHTML;}}
+  else if(el.__pad!==undefined){if(el.innerHTML===el.__pad)el.innerHTML=el.__kb;el.__pad=undefined;}
+}
+function swapText(){(CFG.swaps||[]).forEach(function(s){Array.prototype.forEach.call(document.querySelectorAll(s[0]),function(el){swapEl(el,s[1]);});});}
+(CFG.watch||[]).forEach(function(sel){var r=document.querySelector(sel);if(r)new MutationObserver(function(){if(GP.active)swapText();}).observe(r,{childList:true,subtree:true,characterData:true});});
+function setActive(v){if(GP.active===v)return;GP.active=v;html.classList.toggle('gp-pad',v);swapText();}
+function setHas(v){if(GP.has===v)return;GP.has=v;html.classList.toggle('gp-has',v);if(!v)setActive(false);if(CFG.onHas)CFG.onHas();}
+['keydown','mousedown'].forEach(function(t){addEventListener(t,function(e){if(e.isTrusted)setActive(false);},true);});
+addEventListener('mousemove',function(e){if(e.isTrusted&&Math.abs(e.movementX||0)+Math.abs(e.movementY||0)>3)setActive(false);},true);
+var cur=null,layerKey,stack=[],stale={},prev={},latch=false,repDir=null,repT=0,last=0;
+function items(L){return Array.prototype.filter.call(L.querySelectorAll('button,input[type=range]'),vis);}
+function primary(L){return (CFG.primary&&CFG.primary(L))||items(L)[0]||null;}
+function setCur(el){if(cur)cur.classList.remove('gp-focus');cur=el||null;if(cur){cur.classList.add('gp-focus');try{cur.scrollIntoView({block:'nearest'});}catch(e){}}}
+function move(L,d){
+  var list=items(L);if(!list.length)return;
+  if(!cur||list.indexOf(cur)<0)return setCur(primary(L));
+  if(cur.type==='range'&&(d==='l'||d==='r')){var s=+cur.step||1;if(s<5)s=5;cur.value=+cur.value+(d==='r'?s:-s);
+    cur.dispatchEvent(new Event('input',{bubbles:true}));cur.dispatchEvent(new Event('change',{bubbles:true}));return;}
+  var r=cur.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2,best=null,bs=1e9;
+  list.forEach(function(el){if(el===cur)return;var q=el.getBoundingClientRect(),dx=q.left+q.width/2-cx,dy=q.top+q.height/2-cy;
+    var mn=d==='u'?-dy:d==='d'?dy:d==='l'?-dx:dx,cr=(d==='u'||d==='d')?Math.max(0,q.left-r.right,r.left-q.right)*2+Math.abs(dx)*0.2:Math.abs(dy)*2;
+    if((d==='l'||d==='r')&&(q.bottom<=r.top||q.top>=r.bottom))return;   // left/right stays on its own row
+    if(mn>2&&mn+cr<bs){bs=mn+cr;best=el;}});
+  if(best)setCur(best);
+}
+function accept(L){
+  var list=items(L),i=cur?list.indexOf(cur):-1;
+  if(i<0){if(CFG.accept&&CFG.accept(L))return;return setCur(primary(L));}
+  if(cur.type==='range')return;
+  var el=cur;el.click();
+  if(!el.isConnected&&shown(L)){var nl=items(L);setCur(nl[Math.min(i,nl.length-1)]||null);}
+}
+function frame(now){
+  requestAnimationFrame(frame);
+  var dt=Math.min(0.05,Math.max(0,(now-last)/1000)),i;last=now;
+  var all=padsNow();setHas(all.length>0);
+  if(!all.length){releaseAll();prev={};return;}
+  var L=CFG.layer(),ps=CFG.pads?CFG.pads(all,L):all;
+  var P=function(i){for(var k=0;k<ps.length;k++)if(bp(ps[k],i))return true;return false;};
+  for(i in stale)if(!P(+i))delete stale[i];
+  var lk=L||'play';
+  if(lk!==layerKey){var was=layerKey;layerKey=lk;releaseAll();for(i=0;i<17;i++)if(P(i))stale[i]=1;latch=true;repDir=null;
+    if(was&&was!=='play')stack.push([was,cur]);
+    var j=-1;for(i=0;i<stack.length;i++)if(stack[i][0]===L)j=i;   // back on a menu we came from: keep its highlight
+    if(j>=0){var c0=stack[j][1];stack.length=j;setCur(c0&&c0.isConnected&&vis(c0)?c0:primary(L));}
+    else setCur(L?primary(L):null);
+    if(!L)stack.length=0;
+    if(CFG.onLayer)CFG.onLayer(L,was);}
+  else if(L&&cur&&!cur.isConnected)setCur(primary(L));
+  var hd=function(i){return P(i)&&!stale[i];},dn=function(i){return hd(i)&&!prev[i];};
+  var lx=axv(ps,0),ly=axv(ps,1),rx=axv(ps,2),ry=axv(ps,3),any=Math.hypot(lx,ly)>0.5||Math.hypot(rx,ry)>0.5;
+  for(i=0;i<17&&!any;i++)if(P(i))any=true;
+  if(any&&!GP.active){setActive(true);if(L){for(i=0;i<17;i++)if(P(i))stale[i]=1;latch=true;}}   // first touch in a menu only lights the highlight
+  if(L){
+    var m=Math.max(Math.abs(lx),Math.abs(ly)),sd=m>0.5?(Math.abs(lx)>Math.abs(ly)?(lx<0?'l':'r'):(ly<0?'u':'d')):null;
+    var d=hd(12)?'u':hd(13)?'d':hd(14)?'l':hd(15)?'r':sd;
+    if(latch){if(m<0.3&&!P(12)&&!P(13)&&!P(14)&&!P(15))latch=false;d=null;}   // a direction held into a menu waits for centre
+    if(d){if(d!==repDir){repDir=d;repT=now+380;move(L,d);}else if(now>=repT){repT=now+110;move(L,d);}}else repDir=null;
+    if(dn(0))accept(L);
+    else if(dn(1)){if(!(CFG.back&&CFG.back(L)))tap('Escape','Escape');}
+    else if(dn(9)){if(!(CFG.menu&&CFG.menu(L)))tap('Escape','Escape');}
+  }else if(CFG.play)CFG.play({ps:ps,P:P,hd:hd,dn:dn,lx:lx,ly:ly,rx:rx,ry:ry,dt:dt,now:now});
+  for(i=0;i<17;i++)prev[i]=P(i);
+}
+addEventListener('gamepadconnected',function(){setHas(padsNow().length>0);});
+addEventListener('gamepaddisconnected',function(){setHas(padsNow().length>0);});
+// The game asks for pointer lock on every start; a pad press (or the console frame) can't grant it,
+// and the pad needs none, so swallow the refusal instead of leaving an unhandled rejection.
+(function(){var p=HTMLElement.prototype,rpl=p.requestPointerLock;if(!rpl)return;
+p.requestPointerLock=function(){var r;try{r=rpl.apply(this,arguments);}catch(e){return;}return r&&r.catch?r.catch(function(){}):r;};})();
+requestAnimationFrame(frame);
+})();
+</script>
+<!-- PICKLE GAMEPAD END -->
 </body>
 </html>

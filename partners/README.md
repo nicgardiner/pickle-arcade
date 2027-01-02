@@ -15,6 +15,7 @@ its integration layer, its games.json entry, its covers — lives there. The roo
 | `partners/<partner>/<gameId>/` | one folder per game (layout in your README) |
 | `partners/build.mjs` | the generator: folder → root game file, `covers/`, `games.json` |
 | `partners/onboarder/SKILL.md` | how to prepare a new game for onboarding |
+| `partners/open-shortcut.mjs` | adds Play and Tools shortcuts to your Dev Shelf cards |
 | `partners/partners.json` | maps a partner folder to its GitHub login(s) |
 | `partners/check-pr.mjs` | the CI scope check run on every partner PR |
 
@@ -72,12 +73,38 @@ When `_dev/partner.json` exists and the app runs from source:
   achievements of an installed copy of Pickle Arcade.
 - Owner-only features are off.
 - Leaderboard posts are no-ops — test runs never reach the live boards.
-- The Dev Shelf gets a **Published** tab listing your games, with **Build & play**, **Folder**,
-  **DEVLOG** and **Request update**. A game that isn't in Nic's library yet shows as a **Draft** with
-  **Send onboarding request** instead; Black Knight carries an **External release** badge (its flow
-  is in its own README).
-- Your own projects in `_dev/` show on the Dev Shelf with **Submit for onboarding**: name the game,
-  optionally attach a cover, and copy the prompt it gives you to your Claude.
+- Everything runs through the **Dev Shelf** button. Its tabs:
+
+| Tab | What's in it |
+|---|---|
+| 🔨 **Workshop** | your projects in `_dev/`, one card per folder |
+| 🎮 **Onboarded** | `_dev/` projects whose game is already in the library |
+| 🧰 **Tools** | `_dev/` projects that aren't games (editors, viewers, generators) |
+| 🚀 **My Games** | your games in `partners/<partner>/`, with **Build & play**, **Folder**, **DEVLOG** and **Request update** |
+| 💡 **Ideas** | your own note cards |
+
+On My Games, a game that isn't in Nic's library yet shows as a **Draft** with **Send onboarding
+request** instead; Black Knight carries an **External release** badge (its flow is in its own README).
+
+A game you have sent a request for also shows where it stands. A red badge needs you: changes asked for,
+a failed check, a merge conflict or a new reply. The quiet ones are **Waiting for Nic**, **Merged: sync
+your fork** and **Closed without merging**. Click a badge to open the pull request; that also marks
+replies as seen. The number on the Dev Shelf button and the My Games tab counts the red ones.
+
+**Submit for onboarding** is one button at the top of the Dev Shelf: pick the Workshop game, name it,
+optionally attach a cover, and copy the prompt it gives you to your Claude.
+
+### Tools on the Dev Shelf
+- **A project that is a tool:** ask Claude to move it to the Tools tab. That sets
+  `"tool": true` for its folder in `_dev/devshelf.json`.
+- **A tool that belongs to one game** (level editor, animation viewer): give it a shortcut, and the
+  game's card gets a **🧰 Tools** button that lists it. Paths are relative to `_dev/<project>/`:
+  ```bash
+  node partners/open-shortcut.mjs <project> "Play" index.html
+  node partners/open-shortcut.mjs <project> "Level Editor" tools/editor.html
+  ```
+  The shortcuts are files in `_dev/<project>/_open/` that you can also double-click in Explorer. To
+  remove a tool, delete its file. Run the script with no arguments to check them all.
 
 ---
 
@@ -86,7 +113,7 @@ When `_dev/partner.json` exists and the app runs from source:
 1. **Edit** files inside `partners/<partner>/<gameId>/` only (usually `source/` and, when the
    integration needs it, `patch.mjs`). Write anything Nic should know into `REQUEST-NOTES.md` in the
    same folder.
-2. **Build & play.** Either click **Build & play** on the game in the Published tab, or run:
+2. **Build & play.** Either click **Build & play** on the game in the My Games tab, or run:
    ```bash
    node partners/build.mjs <partner> <gameId>
    npm test
@@ -172,3 +199,9 @@ git push origin main
 (`gh repo sync <your-login>/pickle-arcade` does the same from the GitHub side.) Then run
 `npm install` again if `package.json` changed, and rebuild your games
 (`node partners/build.mjs <partner>`) before testing. Start each update from a fresh, synced `main`.
+
+If you or your Claude ever changed a launcher file (`index.html`, `renderer.js`, `main.js`,
+`style.css`, …), the merge stops or keeps your version of it. `git status` and
+`git diff upstream/main -- index.html renderer.js main.js preload.js style.css` show what differs;
+to take Nic's, run `git checkout upstream/main -- <file>`. That discards your edits to that file, so
+ask Nic first for anything you want kept: launcher tweaks go in Notes & extras.

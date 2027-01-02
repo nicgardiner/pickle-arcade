@@ -1,5 +1,13 @@
 /**
- * Pickle Arcade — Online Lobby SDK  v2.3
+ * Pickle Arcade — Online Lobby SDK  v2.5
+ *
+ * v2.5 — the sign-in renews itself (it used to die after an hour, taking the open
+ *   room off everyone's list), and each room records its owner (`ownerUid`) so
+ *   firestore.rules can stop other players deleting or altering a live room.
+ *
+ * v2.4 — the overlay is gamepad-drivable (D-pad/stick, A, B = Back/Cancel,
+ *   LB/RB tabs) and owns the pad while it is up: the game sees idle pads, so it
+ *   never reacts to popup presses. No game changes; protocol untouched.
  *
  * v2.3 — openLobby(tab, { lockTab: true }) pins the overlay to one tab, for games
  *   that chose host-vs-join in their OWN menu (Sandfall, Settlers). Without it,
@@ -19,7 +27,7 @@
  * Injected by preload.js into every multiplayer game window.
  * Provides:
  *   • Firebase Anonymous Auth + Firestore lobby listing (via REST, no bundler needed)
- *   • PeerJS P2P connection management (loaded from CDN)
+ *   • PeerJS P2P connection management (vendor/peerjs-1.5.4, CDN fallback)
  *   • Lobby overlay UI (host / join)
  *   • Player name display in lobby listings
  *
@@ -79,9 +87,19 @@
   const PROJECT_ID = 'pickle-arcade-lobbies';
   const FS_BASE    = 'https://firestore.googleapis.com/v1/projects/' + PROJECT_ID + '/databases/(default)/documents';
   const AUTH_URL   = 'https://identitytoolkit.googleapis.com/v1/accounts:signUp?key=' + API_KEY;
+  const TOKEN_URL  = 'https://securetoken.googleapis.com/v1/token?key=' + API_KEY;
+  // PeerJS ships in vendor/ next to this file (app root, the site root, or the root a _dev/ game
+  // loads ../../lobby-sdk.js from), so resolve it against THIS script's URL, not the page's.
+  const PEERJS_LOCAL = new URL('vendor/peerjs-1.5.4/dist/peerjs.min.js',
+    (document.currentScript && document.currentScript.src) || location.href).href;
+  const PEERJS_CDN   = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';
 
   // ── State ───────────────────────────────────────────────────────────────────
   let idToken       = null;
+  let tokenExp      = 0;          // ms; ID tokens live 1 h
+  let refreshToken  = null;       // renews idToken under the SAME uid
+  let myUid         = null;
+  let authInFlight  = null;
   let peer          = null;
   let myLobbyDocId  = null;
   let refreshTimer  = null;
@@ -181,8 +199,33 @@
   }
 
   // ── Firebase Anonymous Auth ─────────────────────────────────────────────────
+  // One user per window, for the window's whole life: the rules let only a room's
+  // owner touch it, so a second uid would lock a host out of its own room. Hence
+  // one sign-in at a time, and renewing instead of signing up again.
   async function ensureAuth() {
-    if (idToken) return;
+    if (idToken && Date.now() < tokenExp - 60000) return;
+    if (!authInFlight) authInFlight = signIn().finally(() => { authInFlight = null; });
+    return authInFlight;
+  }
+  async function signIn() {
+    if (refreshToken) {
+      const res  = await fsFetch(TOKEN_URL, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: 'grant_type=refresh_token&refresh_token=' + encodeURIComponent(refreshToken),
+      });
+      const data = await res.json();
+      if (data.id_token) {
+        idToken      = data.id_token;
+        refreshToken = data.refresh_token || refreshToken;
+        tokenExp     = Date.now() + (Number(data.expires_in) || 3600) * 1000;
+        return;
+      }
+      // 400 = the refresh token itself is dead, so start over below. Anything else is
+      // a passing server problem: keep the uid and let the caller try again.
+      if (res.status !== 400) throw new Error('network: sign-in renewal failed');
+      refreshToken = null;
+    }
     const res  = await fsFetch(AUTH_URL, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -190,7 +233,10 @@
     });
     const data = await res.json();
     if (data.error) throw new Error(data.error.message);
-    idToken = data.idToken;
+    idToken      = data.idToken;
+    refreshToken = data.refreshToken || null;
+    myUid        = data.localId || null;
+    tokenExp     = Date.now() + (Number(data.expiresIn) || 3600) * 1000;
   }
 
   function authHeaders() {
@@ -277,10 +323,11 @@
     const fields = {
       gameId:    { stringValue: gameId },
       peerId:    { stringValue: peerId },
-      hostName:  { stringValue: getPlayerDisplay() },
+      hostName:  { stringValue: getPlayerDisplay().slice(0, 64) },
       createdAt: { integerValue: String(Date.now()) },
       heartbeat: { integerValue: String(Date.now()) },
     };
+    if (myUid) fields.ownerUid = { stringValue: myUid };
     // Optional room label (v2.1): e.g. the host's world/town name, shown in
     // room browsers. Old clients simply ignore the extra field.
     if (label) fields.label = { stringValue: String(label).slice(0, 64) };
@@ -338,11 +385,14 @@
   function loadPeerJS() {
     return new Promise((resolve, reject) => {
       if (window.Peer) { resolve(); return; }
-      const s = document.createElement('script');
-      s.src    = 'https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js';
-      s.onload  = resolve;
-      s.onerror = () => reject(new Error('Failed to load PeerJS'));
-      document.head.appendChild(s);
+      const load = (src, onerror) => {
+        const s = document.createElement('script');
+        s.src     = src;
+        s.onload  = resolve;
+        s.onerror = () => { s.remove(); onerror(); };
+        document.head.appendChild(s);
+      };
+      load(PEERJS_LOCAL, () => load(PEERJS_CDN, () => reject(new Error('Failed to load PeerJS'))));
     });
   }
 
@@ -634,6 +684,7 @@
       '.lsdk-btn-sm:hover{background:#0f1f30;color:#90b8d0}',
       '#lsdk-cancel-btn{display:block;width:100%;margin-top:16px;padding:9px;border-radius:8px;background:transparent;border:1px solid #1e3d5e;color:#4a7a98;cursor:pointer;font-size:.88rem;transition:all .15s}',
       '#lsdk-cancel-btn:hover{background:#0a141e;color:#80b0c8}',
+      '.lsdk-pf{outline:3px solid #5ac8f5 !important;outline-offset:2px;box-shadow:0 0 16px rgba(90,200,245,.55) !important}',
     ].join('');
     document.head.appendChild(style);
 
@@ -749,6 +800,7 @@
       if (!existing) injectUI(); else existing.style.display = 'flex';
       applyTabLock();
       window._lsdkSwitchTab(tab);
+      lobbyPad.open();
     },
 
     closeLobby() {
@@ -937,6 +989,128 @@
       );
     }
   };
+
+  // ── Gamepad: the overlay drives itself and owns the pad while it is up ─────
+  // D-pad / left stick move a focus ring over the tabs and buttons, A clicks,
+  // B goes Back (or Cancel), LB/RB switch tabs. While the overlay shows — and
+  // after it closes, until every button is released and the sticks centre —
+  // navigator.getGamepads() hands the GAME idle pads (connected, nothing
+  // pressed), so the game underneath never reacts to presses meant for the
+  // popup and the A that picked "Start"/"Join" can't land in the game. Buttons
+  // held when the overlay opens are ignored until released.
+  const lobbyPad = (function () {
+    if (!navigator.getGamepads) return { open() {} };
+    const realGet = navigator.getGamepads.bind(navigator);
+    const IDLE = { pressed: false, touched: false, value: 0 };
+    let capture = false, running = false, focusEl = null;
+    let prev = null, navDir = '', navNext = 0;
+    function idle(gp) {
+      if (!gp) return gp;
+      return { id: gp.id, index: gp.index, connected: gp.connected, mapping: gp.mapping, timestamp: gp.timestamp,
+               axes: Array.from(gp.axes || [], () => 0), buttons: Array.from(gp.buttons || [], () => IDLE),
+               vibrationActuator: gp.vibrationActuator };
+    }
+    const wrapped = function () { const l = realGet(); return capture ? Array.from(l, idle) : l; };
+    try { Object.defineProperty(navigator, 'getGamepads', { value: wrapped, configurable: true, writable: true }); }
+    catch (e) { try { navigator.getGamepads = wrapped; } catch (e2) {} }
+
+    function pad() {
+      let l = []; try { l = realGet(); } catch (e) {}
+      for (let i = 0; i < l.length; i++) if (l[i] && l[i].connected) return l[i];
+      return null;
+    }
+    function read(gp) {
+      const b = (i) => !!(gp && gp.buttons[i] && gp.buttons[i].pressed);
+      const ax = (i) => (gp && gp.axes[i]) || 0;
+      return { a: b(0), b: b(1), lb: b(4), rb: b(5),
+               up: b(12) || ax(1) < -0.5, down: b(13) || ax(1) > 0.5,
+               left: b(14) || ax(0) < -0.5, right: b(15) || ax(0) > 0.5,
+               any: gp ? Array.prototype.some.call(gp.buttons, x => x && x.pressed) ||
+                         Array.prototype.some.call(gp.axes, v => Math.abs(v) > 0.3) : false };
+    }
+    function overlayUp() {
+      const ov = document.getElementById('lsdk-overlay');
+      return !!ov && ov.style.display !== 'none';
+    }
+    function shown(el) {
+      if (!el || el.disabled || el.offsetParent === null) return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 1 && r.height > 1;
+    }
+    function items() {
+      const box = document.getElementById('lsdk-box');
+      if (!box) return [];
+      return Array.from(box.querySelectorAll('.lsdk-tab, button')).filter(shown)
+        .filter(el => !(lockedTab && el.classList.contains('lsdk-tab')));   // a lone locked tab is a label
+    }
+    function setFocus(el) {
+      if (focusEl === el) return;
+      if (focusEl) focusEl.classList.remove('lsdk-pf');
+      focusEl = el || null;
+      if (focusEl) { focusEl.classList.add('lsdk-pf'); try { focusEl.scrollIntoView({ block: 'nearest' }); } catch (e) {} }
+    }
+    function defaultFocus(list) {
+      return list.find(el => el.classList.contains('lsdk-join-btn')) ||
+             list.find(el => el.closest('#lsdk-content')) ||
+             list.find(el => el.classList.contains('lsdk-tab') && el.classList.contains('active')) ||
+             list[0] || null;
+    }
+    function move(dir) {
+      const list = items();
+      if (!focusEl || !list.includes(focusEl)) { setFocus(defaultFocus(list)); return; }
+      const c = focusEl.getBoundingClientRect(), cx = c.left + c.width / 2, cy = c.top + c.height / 2;
+      let best = null, score = Infinity;
+      for (const el of list) {
+        if (el === focusEl) continue;
+        const r = el.getBoundingClientRect(), dx = r.left + r.width / 2 - cx, dy = r.top + r.height / 2 - cy;
+        const fwd = dir === 'up' ? -dy : dir === 'down' ? dy : dir === 'left' ? -dx : dx;
+        const side = (dir === 'up' || dir === 'down') ? Math.abs(dx) : Math.abs(dy);
+        if (fwd < 4) continue;
+        const s = fwd + side * 2.2;
+        if (s < score) { score = s; best = el; }
+      }
+      if (best) setFocus(best);
+    }
+    function back() {
+      const list = items();
+      const b = list.find(el => /back/i.test(el.textContent) && el.closest('#lsdk-content'));
+      const t = b || document.getElementById('lsdk-cancel-btn');
+      if (t) t.click();
+    }
+    function tab(step) {
+      if (lockedTab) return;
+      const host = document.getElementById('lsdk-tab-host');
+      const onHost = host && host.classList.contains('active');
+      if ((step > 0) === onHost) window._lsdkSwitchTab(onHost ? 'join' : 'host');
+    }
+    function loop() {
+      const up = overlayUp(), gp = pad(), s = read(gp);
+      if (!up) {
+        setFocus(null);
+        if (!s.any) { capture = false; running = false; prev = null; return; }
+        requestAnimationFrame(loop); return;
+      }
+      capture = true;
+      const p = prev || s;                       // first frame: everything already held counts as "was held"
+      const list = items();
+      if (!focusEl || !list.includes(focusEl)) setFocus(defaultFocus(list));
+      const now = performance.now();
+      const dir = s.up ? 'up' : s.down ? 'down' : s.left ? 'left' : s.right ? 'right' : '';
+      if (!dir) navDir = '';
+      else if (dir !== navDir) {
+        navDir = dir;
+        if (p[dir]) navNext = Infinity;          // held into the popup: wait for centre
+        else { move(dir); navNext = now + 380; }
+      } else if (now >= navNext) { move(dir); navNext = now + 140; }
+      if (s.a && !p.a && focusEl) focusEl.click();
+      else if (s.b && !p.b) back();
+      else if (s.lb && !p.lb) tab(-1);
+      else if (s.rb && !p.rb) tab(1);
+      prev = s;
+      requestAnimationFrame(loop);
+    }
+    return { open() { if (!running) { running = true; prev = null; navDir = ''; requestAnimationFrame(loop); } } };
+  })();
 
   // Pre-fetch auth token silently on load
   ensureAuth().catch(() => {});

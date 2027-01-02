@@ -43,6 +43,7 @@
 
   // ── State ───────────────────────────────────────────────────────────────────
   let idToken     = null;
+  let tokenExp    = 0;     // ms; ID tokens live 1 h, the launcher stays open longer
   let myUid       = null;  // this client's Firebase UID (the owner UID, on your machine)
   let APP_VERSION = '';
   let IS_DEV      = false;
@@ -118,13 +119,14 @@
   // Persistent anonymous auth. First run: anonymous sign-up, then store the
   // refresh token. Later runs: exchange the refresh token for a fresh idToken —
   // this keeps the SAME UID, so the owner's UID is stable and can be hard-coded
-  // in Firestore rules. Falls back to a fresh sign-up if the refresh token is
+  // in Firestore rules. Falls back to a fresh sign-up only if the refresh token is
   // missing or rejected.
   async function ensureAuth() {
-    if (idToken) return;
+    if (idToken && Date.now() < tokenExp - 60000) return;
 
     const storedRefresh = localStorage.getItem(FB_REFRESH_KEY);
     if (storedRefresh) {
+      let renewFailed = false;
       try {
         const res = await fetch(TOKEN_URL, {
           method:  'POST',
@@ -133,14 +135,19 @@
         });
         const data = await res.json();
         if (!data.error && data.id_token) {
-          idToken = data.id_token;
+          idToken  = data.id_token;
+          tokenExp = Date.now() + (Number(data.expires_in) || 3600) * 1000;
           myUid   = data.user_id || localStorage.getItem(FB_UID_KEY) || null;
           if (data.refresh_token) persist(FB_REFRESH_KEY, data.refresh_token);
           if (myUid) persist(FB_UID_KEY, myUid);
           return;
         }
-        // else: token revoked/invalid → fall through to a fresh sign-up
-      } catch (e) { /* network issue → fall through */ }
+        renewFailed = res.status !== 400;
+        // 400: token revoked/invalid → fall through to a fresh sign-up
+      } catch (e) { renewFailed = true; }
+      // A dropped connection or server hiccup must not swap this player for a new
+      // one (their scores belong to the old UID), so report it and retry later.
+      if (renewFailed) throw netError();
     }
 
     // Fresh anonymous sign-up (first run, or recovery from a bad refresh token).
@@ -155,7 +162,8 @@
     // (e.g. a proxy handed back an empty/HTML body) — treat it as unreachable so
     // we never proceed to fire an unauthenticated write.
     if (!data.idToken) throw netError();
-    idToken = data.idToken;
+    idToken  = data.idToken;
+    tokenExp = Date.now() + (Number(data.expiresIn) || 3600) * 1000;
     myUid   = data.localId || null;
     if (data.refreshToken) persist(FB_REFRESH_KEY, data.refreshToken);
     if (myUid) persist(FB_UID_KEY, myUid);

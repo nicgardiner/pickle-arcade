@@ -40,4 +40,4 @@ Seat = 0 vs AI, NET host 0 / guest 1; hotseat only counts games_played. Per-king
 (`WIN_KEYS`) because `npm test` only sees literal stat keys. Turn-based, so no P-pause; Esc already opens your pause.
 
 Achievement / stat ids must stay in step with `entry.json` (`npm test` checks both directions).
-Nic's cover renderer (`shoot-cover.js`) stayed in his `_dev/starfall/tools/`.
+Nic's cover renderer (`shoot-cover.js`) is in `work/tools/` on his machine (not committed).

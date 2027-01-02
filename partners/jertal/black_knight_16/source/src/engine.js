@@ -511,10 +511,12 @@ const ACT = {
     ev(s, 'floor', { floor: s.floor }); return go(s);
   },
   LOAD: (s, a) => ({ ...a.state, events: [], seq: s.seq + 1 }),
-  // Test shortcuts (hidden dev menu)
+  // Test shortcuts, for the test menu and test/rules.mjs. The player's build leaves them out.
+  ...((typeof __DEV__ === 'undefined' || __DEV__) && {
   DEV_FIGHT: (s, a) => { s.floor = a.floor; s.map ??= makeMap(); return startCombat(s, [a.id], a.kind || 'combat'); },
   DEV_SCREEN: (s, a) => { s.floor = a.floor || s.floor; s.map ??= makeMap(); s.next = [a.screen]; return go(s); },
   DEV_SET: (s, a) => { Object.assign(s.player, a.player); return s; },
+  }),
 };
 export const reduce = (state, action) => { const f = ACT[action.type]; return f ? f(clone(state), action) : state; };
 

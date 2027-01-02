@@ -79,7 +79,7 @@ them, record it as an open question in the preview (Step 10) — the partner ask
    - [ ] Partner review of ONBOARDING-PREVIEW.md
 
    ## Next
-   - [ ] Send onboarding request from the launcher (Published tab)
+   - [ ] Send onboarding request from the launcher (My Games tab)
 
    ## Done
    - <today> — onboarding draft prepared (partners/onboarder/SKILL.md)
@@ -828,6 +828,24 @@ are already reachable from both menus, leave them. Otherwise add:
 5. **Look** — the game's own fonts, colours and buttons; fits without scrolling at 1366×768 and
    1920×1080.
 
+### 6g-2. Audio that doesn't stutter (required for every game that makes sound)
+
+Music that is scheduled a tenth of a second ahead stutters whenever the PC is busy. Check every game that makes sound, and fix it as part of
+onboarding, not as a follow-up:
+
+1. **Music lead.** Grep `currentTime\s*\+|LOOKAHEAD|setInterval|setTimeout`. Music is written **≥ 1 s ahead** (1.2 s) on a ~50 ms timer.
+   One note per `setTimeout`, `setInterval` or frame is the same fault: give it a clock on `ctx.currentTime`.
+2. **With a long lead, stopping must silence.** Pause, mute, song change, game over, quit and restart fade the song's own gain and give the
+   next start a fresh one. Hits and stingers never go through the music clock.
+3. **No late notes.** After a freeze longer than the lead, skip the missed steps and stay in step.
+4. **No `latencyHint: 'interactive'`** unless the player performs music live. With none, the launcher and website give 20 ms. A game that
+   runs in an iframe passes `{ latencyHint: 'playback' }` itself. One AudioContext per game.
+5. **Silence is free.** Songs, drones, engines and reverbs at volume 0 are disconnected once their tail is over, and written nothing until
+   they are back. No `setTargetAtTime` with an unchanged value every frame.
+6. **Prove it.** `npm test` check 15 catches a short lead and `'interactive'`. It can't see everything (minified names, notes on timers), so
+   also freeze the page once in play (`const t = performance.now(); while (performance.now() - t < 700);`): the music must run on
+   without a hole. Report any part you could not check.
+
 ### 6h. Vendored engines — no engine from a CDN (required)
 
 Every 3D/physics engine ships inside the app in root `vendor/`, so games start with no internet, and
@@ -869,6 +887,44 @@ from `location.href`.
 - A game written against `LobbySDK` is a **blocker** until Nic allowlists it — say so in the
   preview. A game with its own PeerJS netcode works as is (rule 4 of the contract still applies).
 
+### 6j. Gamepad — the Console Edition (required review)
+
+Games with `"gamepad": true` in their entry are listed on the Console Edition (`site/xbox/`,
+played on Xbox and PCs with a controller); the console plays the game's own website page, so the
+game itself must be fully playable on a pad from boot to exit. The standard is "The gamepad
+standard" in `web/console/README.md` — read it.
+- Pad support belongs in the partner's own game source, not in `patch.mjs`. If the game reads
+  `navigator.getGamepads()`, check it against the standard with a fake pad (title → play → pause →
+  exit) and set `"gamepad": true` only if it passes; list any gaps in open questions.
+- No pad support (or it fails the standard) → `"gamepad": false`, and add an open question asking
+  the partner to add it.
+
+---
+
+### 6k. No dev tools in the player's game (required review)
+
+The shipped file has no playtest or test menus, level or boss labs, skip or cheat keys, currency grants, dev panels or `?query`
+pins. They belong in the partner's own source: ask for a build without them (open question), and keep anything significant,
+such as an editor, as a separate tool page in the partner's folder, not in the root file.
+
+---
+
+### 6l. Loading screen (required)
+
+Every game opens on a small, quick loading screen: **one little animated icon from the game's own world** on a plain background
+in its colours, with the partner's name under it. No title, no scene, no sound.
+- Copy `partners/onboarder/splash-template.html` to `partners/<partner>/<newId>/splash.html`. `partners/build.mjs` puts it right
+  after `<body>`; `patch.mjs` does nothing for it.
+- Change only the art: the two background colours in the `#splash { … }` rule (keep that rule's form, edge colour last), the
+  `.sp-box` size and contents, the `.sp-ball` rule, and the credit. Leave the scripts and the `SPLASH` markers alone.
+- The credit names the partner exactly as in `partners.json`, in lettering that suits the game: "A game by X", "Developed by X",
+  anything with "by X". `npm test` fails without it.
+- Move whole HTML elements with `transform` and `opacity` only (never parts inside an `<svg>`): loading freezes everything else.
+  Start class names with `sp-` and keyframe names with `spk-` so they can't clash with the game.
+- It lifts by itself when the page has loaded. If the game is still blank then, add `data-on="<selector>"` to `#splash`: it also
+  waits for that element.
+- If the game already has its own loading screen, it must still say "by X"; ask Nic (open question) to list it in `OWN_LOADER`.
+
 ---
 
 ## 7. `entry.json`
@@ -877,7 +933,7 @@ The exact object that will sit in `games.json`. Use the same key order and forma
 partner entry (e.g. `partners/jertal/stations/entry.json`):
 
 `developer`, `id`, `title`, `fileName`, `preferredWidth`, `preferredHeight`, `description`, `party`,
-`hasCover`, `activeCoverType`, `coverConfig`, `tags`, `stats`, `achievements`
+`hasCover`, `activeCoverType`, `coverConfig`, `tags`, `stats`, `achievements`, `gamepad`
 
 - `developer` — the partner's name from `partners/partners.json`
 - `id` — `<newId>` (must equal the folder name); `fileName` — `<newId>.html`
@@ -903,7 +959,7 @@ id, a missing `covers/<newId>.default.svg`, `--` in an SVG comment, a script tha
 after a `rep()`, more than one `</html>`.
 
 Then play it: launch the launcher (`npm start`) and start the game from the library, or use **Build &
-play** on the Published tab. Confirm: the toasts for the easy achievements fire; Exit Game opens the
+play** on the My Games tab. Confirm: the toasts for the easy achievements fire; Exit Game opens the
 confirm and Cancel/Escape close it; Esc and P pause; the player chip shows your name; the volume
 slider changes the sound and survives a reload; with the network off the engine still loads. Write
 what you checked into the preview.
@@ -956,6 +1012,8 @@ the request):
 - Frame-rate fix — <loop patched / not needed>
 - Background gradient — <applied / skipped>
 - Online — <seat gating applied to …; writes online_wins|mp_wins / no online mode>
+- Gamepad — <button map in one line; "gamepad": true / false and why>
+- Loading screen — <the icon and the credit line>
 
 ## Checks
 - `npm test` — <passed / failing checks and why>
@@ -969,7 +1027,7 @@ the request):
 **Then stop.** Do not commit, push or open a pull request. Tell the partner:
 
 > The onboarding draft for <Title> is ready in `partners/<partner>/<newId>/`. Review
-> `ONBOARDING-PREVIEW.md` — the draft is on the Dev Shelf's **Published** tab, where you can
+> `ONBOARDING-PREVIEW.md` — the draft is on the Dev Shelf's **My Games** tab, where you can
 > **Build & play** it. Ask me for any changes (stats, achievements, wording, covers). When you're
 > happy, click **Send onboarding request** there.
 

@@ -1,0 +1,729 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Pickle Arcade — Console</title>
+<link rel="icon" href="assets/icon.png">
+<link rel="stylesheet" href="console.css">
+<script src="console-pad.js"></script>
+<script src="../leaderboard-sdk.js" defer></script>
+</head>
+<body>
+<!-- Console Edition shell. Source: web/console/ — build-site.mjs copies it to
+     site/xbox/. The library is the website's own ../games.json (every entry
+     with "gamepad": true) and games are the website's own pages, so the
+     console updates with every normal deploy. See web/console/README.md. -->
+
+<div id="launch-loading">
+  <div class="ll-core"></div>
+  <div class="ll-logo">🥒 <span>PICKLE</span> ARCADE</div>
+  <div class="ll-sub">CONSOLE EDITION</div>
+</div>
+
+<div id="launch-veil"><div id="launch-note"></div></div>
+
+<!-- Games are hosted here rather than navigated to, so the shell stays the one
+     and only document for the whole session. On Xbox that is what keeps "Use
+     game controls" from resetting on every launch and every exit. Same origin,
+     so saves, stats and achievements are the website's own. -->
+<div id="game-host" hidden>
+  <iframe id="game-frame" title="Game"
+          allow="fullscreen; autoplay; gamepad; microphone 'none'"
+          allowfullscreen></iframe>
+</div>
+
+<div id="hold-exit" hidden>
+  <div class="he-text">Keep holding <b>☰</b> to exit</div>
+  <div class="he-bar"><div id="he-fill"></div></div>
+</div>
+
+<div id="wrap">
+  <div id="header">
+    <div class="logo">
+      <img class="logo-img" src="assets/logo-header.png" alt="">
+      <span>PICKLE</span>&nbsp;ARCADE
+      <span class="console-badge">CONSOLE</span>
+    </div>
+    <div id="header-spacer"></div>
+    <button id="player-chip" title="Edit profile">
+      <span class="chip-emblem" id="chip-emblem">🎮</span>
+      <span id="chip-name">Player</span>
+      <span class="chip-hint" id="chip-hint"></span>
+    </button>
+  </div>
+
+  <div id="filters"></div>
+
+  <div id="main"></div>
+
+  <div id="hintbar">
+    <span class="hint"><span id="h-a"></span> Play</span>
+    <span class="hint"><span id="h-x"></span> Info</span>
+    <span class="hint"><span id="h-lbrb"></span> Category</span>
+    <span class="hint"><span id="h-b"></span> Back</span>
+    <button id="pad-status" class="pad-skip">No controller detected — how to fix</button>
+  </div>
+</div>
+
+<!-- Shown when no gamepad turns up. On Xbox, Edge starts in cursor mode and
+     hands the controller to the pointer instead of to the page, so the Gamepad
+     API reports nothing at all. "Use game controls" in the browser menu is the switch. -->
+<div id="pad-help" hidden data-pad-layer>
+  <div class="ph-box">
+    <div class="ph-title">🎮 No controller detected</div>
+    <p class="ph-lead">If you're on Xbox, the browser is still in <b>cursor mode</b> — it's steering the pointer with your controller instead of handing it to the game.</p>
+    <ol class="ph-steps">
+      <li>Press the <b>☰ Menu</b> button on your controller (or open the <b>···</b> menu in the browser).</li>
+      <li>Turn on <b>Use game controls</b>.</li>
+      <li>Press any button — this message goes away on its own.</li>
+    </ol>
+    <p class="ph-sub">On a PC: plug a controller in and press a button to wake it. Mouse and keyboard work too.</p>
+    <button class="ph-dismiss" id="ph-dismiss" data-pad-back>Got it</button>
+  </div>
+</div>
+
+<!-- Welcome / profile modal -->
+<div class="modal" id="profile-modal" data-pad-layer>
+  <div class="modal-backdrop"></div>
+  <div class="modal-box" style="width:min(640px,88vw)">
+    <div class="wm-title" id="pm-title">Welcome to<br><span>Pickle Arcade</span></div>
+    <div class="wm-sub" id="pm-sub">What should we call you? Your name shows up in every game, online matches included.</div>
+    <div class="wm-field-label">Your Name</div>
+    <input id="pm-name" class="wm-input" type="text" maxlength="20" placeholder="Press A to type…" autocomplete="off">
+    <div class="wm-field-label" style="margin-top:22px;">Your Emblem</div>
+    <div class="wm-emblem-grid" id="pm-emblems"></div>
+    <div class="wm-note"><b>Heads up:</b> your profile, saves and achievements live in this browser only. Clearing browser data erases them.</div>
+    <div class="btn-row">
+      <button class="big-btn ghost" id="pm-cancel" data-pad-back style="display:none">Cancel</button>
+      <button class="big-btn" id="pm-confirm" disabled>Let's&nbsp;Go! →</button>
+    </div>
+    <button class="link-btn" id="pm-desktop">Switch to the desktop website</button>
+  </div>
+</div>
+
+<!-- Game details modal -->
+<div class="modal" id="details-modal" data-pad-layer>
+  <div class="modal-backdrop"></div>
+  <div class="modal-box">
+    <div class="dt-top">
+      <img class="dt-cover" id="dt-cover" src="" alt="">
+      <div style="flex:1">
+        <div class="dt-title" id="dt-title"></div>
+        <div class="card-tags" id="dt-tags" style="margin-bottom:12px"></div>
+        <div class="dt-desc" id="dt-desc"></div>
+        <div class="btn-row" style="margin-top:14px">
+          <button class="big-btn ghost" id="dt-close" data-pad-back>Close</button>
+          <button class="big-btn ghost" id="dt-fav">☆ Favorite</button>
+          <button class="big-btn" id="dt-play">▶ Play</button>
+        </div>
+      </div>
+    </div>
+    <div class="dt-section">📊 Your Stats</div>
+    <table class="dt-stats" id="dt-stats"></table>
+    <div id="dt-lb-wrap" hidden>
+      <div class="dt-section">🌐 Global Top 10 <span id="dt-lb-label"></span></div>
+      <div class="dt-lb-modes" id="dt-lb-modes"></div>
+      <table class="dt-lb" id="dt-lb"></table>
+    </div>
+    <div class="dt-section">🏆 Achievements <span id="dt-ach-count"></span></div>
+    <div class="dt-ach-grid" id="dt-ach"></div>
+  </div>
+</div>
+
+<script>
+(function () {
+  'use strict';
+
+  window.__pickleConsoleShell = true;    // console-bridge.js (in each game page) looks for this
+
+  const $ = (id) => document.getElementById(id);
+  const EMBLEMS = ['🎮','👾','🚀','🐧','🏔️','🕯️','🛸','⛵','🥒','🦖','🐐','⭐','🔥','🌊','👑','🤖'];
+  const MP_TAGS = { Online: 1, 'Co-op': 1, PvP: 1, Local: 1 };
+  // Category chips, in this order, for whichever of these the console games carry.
+  const CATEGORIES = ['Action', 'Racing', 'Platformer', 'Puzzle', 'Strategy', 'Board Game', 'Card Game',
+                      'Roguelite', 'Horror', 'Casual', 'Sandbox', 'Online', 'Local'];
+  const ROW_MAX = 6;
+
+  $('h-a').innerHTML = PadGlyph('A');
+  $('h-b').innerHTML = PadGlyph('B');
+  $('h-x').innerHTML = PadGlyph('X');
+  $('h-lbrb').innerHTML = PadGlyph('LB') + PadGlyph('RB');
+  $('chip-hint').innerHTML = PadGlyph('Y');
+
+  let games = [];
+  let coverVer = {};
+  let category = 'All';
+  let detailsGame = null;
+  let firstRun = false;
+
+  function lsGet(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+  function lsSet(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  function readJSON(key, def) { try { return JSON.parse(lsGet(key)) || def; } catch (e) { return def; } }
+  function esc(s) { return String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c])); }
+  function cssEscape(s) { return (window.CSS && CSS.escape) ? CSS.escape(s) : String(s).replace(/["\\]/g, '\\$&'); }
+
+  function playerName()   { return (lsGet('gl_player_name') || '').trim(); }
+  function playerEmblem() { return lsGet('gl_player_emblem') || '🎮'; }
+  function refreshChip() {
+    $('chip-name').textContent = playerName() || 'Player';
+    $('chip-emblem').textContent = playerEmblem();
+  }
+
+  // Same keys as the website launcher, so both editions share them.
+  function favorites() { const f = readJSON('gl_favorites', []); return Array.isArray(f) ? f : []; }
+  function recent()    { const r = readJSON('gl_recently_played', []); return Array.isArray(r) ? r : []; }
+  function playtime(id) { return parseInt(lsGet('gl_' + id + '_playtime') || '0', 10) || 0; }
+  function fmtPlaytime(sec) {
+    if (sec < 60) return sec ? '< 1m' : '';
+    const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60);
+    return h ? h + 'h ' + m + 'm' : m + 'm';
+  }
+  function coverUrl(id) {
+    return '../covers/' + encodeURIComponent(id) + '.svg' + (coverVer[id] ? '?v=' + coverVer[id] : '');
+  }
+  function achProgress(g) {
+    const total = (g.achievements || []).length;
+    if (!total) return '';
+    const got = readJSON('gl_' + g.id + '_achievements', {});
+    const n = (g.achievements || []).filter(a => got[a.id]).length;
+    return '🏆 ' + n + '/' + total;
+  }
+
+  /* ── Library view ──────────────────────────────────────────────────────── */
+  function cardHTML(g) {
+    const favs = favorites();
+    const tags = (g.tags || []).filter(t => MP_TAGS[t]).slice(0, 2)
+      .map(t => '<span class="card-tag mp">' + esc(t) + '</span>').join('');
+    return '<button class="game-card" data-game-id="' + esc(g.id) + '">' +
+      '<img class="cover" src="' + coverUrl(g.id) + '" alt="" loading="lazy">' +
+      (favs.includes(g.id) ? '<span class="card-fav">★</span>' : '') +
+      '<div class="card-info"><div class="card-title">' + esc(g.title) + '</div>' +
+      '<div class="card-meta"><span class="card-tags">' + tags + '</span>' +
+      '<span class="card-ach">' + achProgress(g) + '</span></div></div></button>';
+  }
+  function section(label, list) {
+    if (!list.length) return '';
+    return '<div class="section-label">' + esc(label) + '</div>' +
+           '<div class="game-grid">' + list.map(cardHTML).join('') + '</div>';
+  }
+  function categories() {
+    return ['All'].concat(CATEGORIES.filter(c => games.some(g => (g.tags || []).includes(c))));
+  }
+  function renderFilters() {
+    $('filters').innerHTML = categories().map(c =>
+      '<button class="filter-chip' + (c === category ? ' on' : '') + '" data-cat="' + esc(c) + '">' + esc(c) + '</button>').join('');
+  }
+  function renderMain() {
+    const byId = (id) => games.find(g => g.id === id);
+    let html;
+    if (category === 'All') {
+      html = section('Continue Playing', recent().map(byId).filter(Boolean).slice(0, ROW_MAX)) +
+             section('Favorites', favorites().map(byId).filter(Boolean)) +
+             section('All Games · ' + games.length, games);
+    } else {
+      const list = games.filter(g => (g.tags || []).includes(category));
+      html = section(category + ' · ' + list.length, list);
+    }
+    $('main').innerHTML = html || '<div class="empty">No games here yet.</div>';
+  }
+  function render(keepId) {
+    renderFilters();
+    renderMain();
+    const card = keepId && document.querySelector('.game-card[data-game-id="' + cssEscape(keepId) + '"]');
+    if (card) PadNav.focus(card); else focusFirstCard();
+  }
+  function setCategory(c) {
+    if (c === category) return;
+    category = c;
+    render(null);
+    window.scrollTo(0, 0);
+  }
+  function cycleCategory(step) {
+    const list = categories();
+    const i = list.indexOf(category);
+    setCategory(list[(i + step + list.length) % list.length]);
+  }
+  function focusFirstCard() {
+    const card = document.querySelector('.game-card');
+    if (card) PadNav.focus(card); else PadNav.refresh();
+  }
+  $('main').addEventListener('click', (e) => {
+    const card = e.target.closest('.game-card');
+    const g = card && games.find(x => x.id === card.dataset.gameId);
+    if (g) launch(g);
+  });
+  $('filters').addEventListener('click', (e) => {
+    const chip = e.target.closest('.filter-chip');
+    if (chip) setCategory(chip.dataset.cat);
+  });
+
+  /* ── Launching a game ─────────────────────────────────────────────────── */
+  let launching = false;
+  let currentGame = null;
+
+  function gameUrl(g) {
+    return '../' + encodeURI(g.fileName) +
+      '?gameId=' + encodeURIComponent(g.id) +
+      '&playerName=' + encodeURIComponent(playerName() || 'Player') +
+      '&playerEmblem=' + encodeURIComponent(playerEmblem());
+  }
+  function launch(g) {
+    if (launching || currentGame) return;
+    playLaunchAnim(g, () => openGame(g));
+  }
+
+  function openGame(g) {
+    currentGame = g;
+    const frame = $('game-frame');
+    $('launch-note').textContent = 'Loading ' + g.title + '…';
+    let settled = false;
+    const reveal = () => {
+      if (settled || currentGame !== g) return;
+      settled = true;
+      $('game-host').classList.add('ready');
+      $('launch-note').textContent = '';
+      document.body.classList.remove('launching');
+      clearLaunchTarget();
+      launching = false;
+      focusGame();
+    };
+    frame.addEventListener('load', reveal, { once: true });
+    setTimeout(reveal, 12000);   // never strand the player on the veil
+
+    $('details-modal').classList.remove('open');
+    $('profile-modal').classList.remove('open');
+    detailsGame = null;
+
+    document.body.classList.add('in-game');
+    $('game-host').hidden = false;
+    frame.src = gameUrl(g);
+    try { PadNav.stop(); } catch (e) {}        // the game owns the pad now
+    hidePadHelp();
+    // Recently played + playtime, on the website launcher's own keys.
+    lsSet('gl_recently_played', JSON.stringify([g.id].concat(recent().filter(id => id !== g.id)).slice(0, 7)));
+    startClock(g.id);
+    // The console's Back (browser history) returns to the grid rather than leaving the site.
+    try { history.pushState({ pickleGame: g.id }, ''); } catch (e) {}
+  }
+
+  // console-bridge.js calls this when the game closes itself (every game's
+  // Exit ends in window.close()); popstate and hold-☰ come here too.
+  function exitGame(fromHistory) {
+    if (!currentGame) return;
+    const g = currentGame;
+    currentGame = null;
+    launching = false;
+    stopClock();
+    const frame = $('game-frame');
+    $('game-host').classList.remove('ready');
+    document.body.classList.remove('in-game', 'launching');
+    clearLaunchTarget();
+    showHold(-1);
+    window.focus();
+    setTimeout(() => {
+      frame.removeAttribute('src');
+      frame.src = 'about:blank';               // stop audio and rAF loops dead
+      $('game-host').hidden = true;
+      try { PadNav.start({ onBack: onPadBack }); } catch (e) {}
+      render(g.id);                            // achievements / recents may have changed
+      if (!Pad.connected) armPadHelp();
+    }, 220);
+    if (!fromHistory) { try { history.back(); } catch (e) {} }
+  }
+  window.__pickleExitGame = () => exitGame(false);
+  window.addEventListener('popstate', () => { if (currentGame) exitGame(true); });
+
+  // ── Playtime: banked every 30 s like the website (web-shim.js), so a
+  // crash or a closed tab costs one tick at most. Same sleep guard.
+  const TICK = 30000, MAX_TICK = 60;
+  let clockId = null, clockLast = 0, clockTimer = null;
+  function bank() {
+    if (!clockId) return;
+    const now = Date.now();
+    let s = Math.floor((now - clockLast) / 1000);
+    if (s <= 0) return;
+    let next = clockLast + s * 1000;
+    if (s > MAX_TICK) { s = MAX_TICK; next = now; }
+    clockLast = next;
+    lsSet('gl_' + clockId + '_playtime', String(playtime(clockId) + s));
+  }
+  function startClock(id) { stopClock(); clockId = id; clockLast = Date.now(); clockTimer = setInterval(bank, TICK); }
+  function stopClock() { bank(); clockId = null; if (clockTimer) { clearInterval(clockTimer); clockTimer = null; } }
+  window.addEventListener('pagehide', bank);
+
+  // ── Hold ☰ to exit: works in every game, from any screen, even one whose
+  // scripts have died. A tap still reaches the game as its own pause.
+  const HOLD_MS = 1200, HOLD_SHOW = 260;
+  let holdStart = 0;
+  function showHold(p) {
+    if (p < 0) { $('hold-exit').hidden = true; return; }
+    $('hold-exit').hidden = false;
+    $('he-fill').style.width = Math.round(Math.min(1, p) * 100) + '%';
+  }
+  (function holdExitWatch() {
+    requestAnimationFrame(holdExitWatch);
+    let down = false;
+    try { down = !!currentGame && Pad.connected && Pad.pressed('menu'); } catch (e) {}
+    if (!down) { if (holdStart) { holdStart = 0; showHold(-1); } return; }
+    if (holdStart < 0) return;                 // fired for this hold — wait for the release
+    const now = performance.now();
+    if (!holdStart) { holdStart = now; return; }
+    const t = now - holdStart;
+    if (t >= HOLD_MS) {
+      holdStart = -1; showHold(-1);
+      try { Pad.rumble(220, 0.5, 0.3); } catch (e) {}
+      exitGame(false);
+    } else if (t >= HOLD_SHOW) showHold((t - HOLD_SHOW) / (HOLD_MS - HOLD_SHOW));
+  })();
+
+  function focusGame() {
+    const frame = $('game-frame');
+    try { frame.focus(); } catch (e) {}
+    try { frame.contentWindow && frame.contentWindow.focus(); } catch (e) {}
+  }
+  function clearLaunchTarget() {
+    document.querySelectorAll('.launch-target').forEach(el => el.classList.remove('launch-target'));
+  }
+  // Press the chosen card in and dive it toward the viewer while the rest fades.
+  // On a timer rather than animationend, so a dropped frame can't strand the player.
+  function playLaunchAnim(g, done) {
+    launching = true;
+    let target = document.querySelector('.modal.open .modal-box');
+    if (!target) target = (PadNav.current && PadNav.current.dataset && PadNav.current.dataset.gameId === g.id)
+      ? PadNav.current : document.querySelector('.game-card[data-game-id="' + cssEscape(g.id) + '"]');
+    let reduce = false;
+    try { reduce = matchMedia('(prefers-reduced-motion: reduce)').matches; } catch (e) {}
+    if (!target) { done(); return; }
+    try { Pad.rumble(110, 0.45, 0.3); } catch (e) {}
+    try { PadNav.pause(true); } catch (e) {}
+    target.classList.add('launch-target');
+    document.body.classList.add('launching');
+    setTimeout(done, reduce ? 130 : 430);
+  }
+
+  /* ── Profile modal ────────────────────────────────────────────────────── */
+  let selEmblem = '🎮';
+  function openProfile(isFirstRun) {
+    firstRun = !!isFirstRun;
+    $('pm-title').innerHTML = firstRun ? 'Welcome to<br><span>Pickle Arcade</span>' : 'Edit <span>Profile</span>';
+    $('pm-sub').style.display = firstRun ? '' : 'none';
+    $('pm-cancel').style.display = firstRun ? 'none' : '';
+    $('pm-name').value = playerName();
+    selEmblem = playerEmblem();
+    const grid = $('pm-emblems');
+    grid.innerHTML = '';
+    for (const em of EMBLEMS) {
+      const b = document.createElement('button');
+      b.className = 'wm-emblem' + (em === selEmblem ? ' sel' : '');
+      b.textContent = em;
+      b.addEventListener('click', () => {
+        selEmblem = em;
+        grid.querySelectorAll('.wm-emblem').forEach(x => x.classList.toggle('sel', x.textContent === em));
+      });
+      grid.appendChild(b);
+    }
+    validate();
+    $('profile-modal').classList.add('open');
+    PadNav.refresh();
+    PadNav.focus($('pm-name'));
+  }
+  function closeProfile() {
+    if (firstRun && !playerName()) return;   // must set a name once
+    $('profile-modal').classList.remove('open');
+    focusFirstCard();
+  }
+  function validate() { $('pm-confirm').disabled = !$('pm-name').value.trim(); }
+  // Enter = "done typing": dismiss the on-screen keyboard and park the ring on
+  // Let's Go!. stopPropagation keeps the document-level Enter handler from
+  // re-activating the field and popping the keyboard straight back up.
+  function doneTyping() {
+    const el = $('pm-name');
+    validate();
+    el.blur();
+    PadNav.focus($('pm-confirm').disabled ? el : $('pm-confirm'));
+  }
+  $('pm-name').addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault(); e.stopPropagation();
+    doneTyping();
+  });
+  // Some console keyboards commit on keyup only, or push the newline through as text.
+  $('pm-name').addEventListener('keyup', (e) => {
+    if (e.key !== 'Enter') return;
+    e.preventDefault(); e.stopPropagation();
+    doneTyping();
+  });
+  $('pm-name').addEventListener('input', () => {
+    const el = $('pm-name');
+    if (/[\r\n]/.test(el.value)) { el.value = el.value.replace(/[\r\n]+/g, ''); doneTyping(); }
+    else validate();
+  });
+  $('pm-confirm').addEventListener('click', () => {
+    const name = $('pm-name').value.trim();
+    if (!name) return;
+    lsSet('gl_player_name', name);
+    lsSet('gl_player_emblem', selEmblem);
+    refreshChip();
+    firstRun = false;
+    closeProfile();
+  });
+  $('pm-cancel').addEventListener('click', closeProfile);
+  $('player-chip').addEventListener('click', () => openProfile(false));
+  $('pm-desktop').addEventListener('click', () => {
+    lsSet('gl_edition', 'web');
+    location.href = '../?noconsole=1';
+  });
+
+  /* ── Details modal ────────────────────────────────────────────────────── */
+  function fmtStat(v, def) {
+    if (v == null) return '—';
+    if (def.format === 'seconds') {
+      const s = Math.round(v);
+      return Math.floor(s / 60) + ':' + String(s % 60).padStart(2, '0');
+    }
+    if (def.format === 'fraction') return v + ' / ' + (def.total || '?');
+    return Number(v).toLocaleString();
+  }
+  function refreshFavBtn() {
+    const on = !!detailsGame && favorites().includes(detailsGame.id);
+    $('dt-fav').textContent = on ? '★ Favorited' : '☆ Favorite';
+    $('dt-fav').classList.toggle('on', on);
+  }
+  $('dt-fav').addEventListener('click', () => {
+    if (!detailsGame) return;
+    const id = detailsGame.id;
+    const f = favorites();
+    lsSet('gl_favorites', JSON.stringify(f.includes(id) ? f.filter(x => x !== id) : f.concat(id)));
+    refreshFavBtn();
+  });
+
+  function openDetails(g) {
+    detailsGame = g;
+    $('dt-cover').src = coverUrl(g.id);
+    $('dt-title').textContent = g.title;
+    $('dt-desc').textContent = g.description || '';
+    $('dt-tags').innerHTML = (g.tags || []).map(t =>
+      '<span class="card-tag' + (MP_TAGS[t] ? ' mp' : '') + '">' + esc(t) + '</span>').join('');
+    const stats = readJSON('gl_' + g.id + '_stats', {});
+    const pt = fmtPlaytime(playtime(g.id));
+    $('dt-stats').innerHTML = (pt ? '<tr><td>Playtime</td><td>' + pt + '</td></tr>' : '') +
+      ((g.stats || []).map(def => '<tr><td>' + esc(def.label) + '</td><td>' + fmtStat(stats[def.key], def) + '</td></tr>').join('') ||
+       (pt ? '' : '<tr><td>No stats yet</td><td>—</td></tr>'));
+    const ach = readJSON('gl_' + g.id + '_achievements', {});
+    let unlocked = 0;
+    $('dt-ach').innerHTML = (g.achievements || []).map(a => {
+      const got = !!ach[a.id];
+      if (got) unlocked++;
+      return '<div class="dt-ach' + (got ? '' : ' locked') + '"><div class="dt-ach-icon">' + esc(a.icon || '🏆') + '</div>' +
+        '<div><div class="dt-ach-label">' + esc(a.label || a.id) + '</div><div class="dt-ach-desc">' + esc(a.desc || '') + '</div></div></div>';
+    }).join('');
+    $('dt-ach-count').textContent = (g.achievements || []).length ? '· ' + unlocked + ' / ' + g.achievements.length : '';
+    refreshFavBtn();
+    setupLeaderboard(g);
+    $('details-modal').classList.add('open');
+    $('details-modal').querySelector('.modal-box').scrollTop = 0;
+    PadNav.refresh();
+    PadNav.focus($('dt-play'));
+  }
+  function closeDetails() {
+    $('details-modal').classList.remove('open');
+    const id = detailsGame && detailsGame.id;
+    detailsGame = null;
+    render(id);                                // a favorite may have changed
+  }
+  $('dt-play').addEventListener('click', () => { if (detailsGame) launch(detailsGame); });
+  $('dt-close').addEventListener('click', closeDetails);
+
+  // ── Global leaderboard (games with a games.json "leaderboard" block). Same
+  // shapes as the launcher's renderLeaderboard: one board, or several modes.
+  let lbSeq = 0;
+  function lbBoards(g) {
+    const cfg = g.leaderboard;
+    if (!cfg) return [];
+    if (!cfg.modes) return [Object.assign({}, cfg, { boardId: g.id, modeLabel: '' })];
+    return cfg.modes.map(m => Object.assign({}, cfg, m, { modes: undefined, label: cfg.label || 'Score',
+      modeLabel: m.label || m.id, boardId: m.boardId || (g.id + '__' + m.id) }));
+  }
+  function lbDur(sec) {
+    const s = Math.max(0, Math.round(Number(sec) || 0));
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), r = s % 60, p2 = n => String(n).padStart(2, '0');
+    return h ? h + ':' + p2(m) + ':' + p2(r) : m + ':' + p2(r);
+  }
+  function lbScore(v, cfg) {
+    if (cfg.scoreType === 'time') return lbDur((Number(cfg.timeBase) || 0) - (Number(v) || 0));
+    return (Number(v) || 0).toLocaleString() + (cfg.unit ? ' ' + esc(cfg.unit) : '');
+  }
+  function lbMeta(e, cfg) {
+    if (!cfg.metaKey || !e.meta || e.meta[cfg.metaKey] == null) return '';
+    const label = cfg.metaLabel != null ? cfg.metaLabel : cfg.metaKey;
+    return '<span class="lb-meta">' + (label ? esc(label) + ' ' : '') + esc(e.meta[cfg.metaKey]) + '</span>';
+  }
+  function setupLeaderboard(g) {
+    const boards = lbBoards(g);
+    $('dt-lb-wrap').hidden = !boards.length;
+    $('dt-lb-modes').innerHTML = boards.length > 1
+      ? boards.map((b, i) => '<button class="filter-chip" data-lb="' + i + '">' + esc(b.modeLabel) + '</button>').join('')
+      : '';
+    $('dt-lb-modes').onclick = (e) => {
+      const c = e.target.closest('[data-lb]');
+      if (c) loadBoard(boards[+c.dataset.lb], +c.dataset.lb);
+    };
+    if (boards.length) loadBoard(boards[0], 0);
+  }
+  async function loadBoard(cfg, idx) {
+    const seq = ++lbSeq;
+    $('dt-lb-label').textContent = '· ' + cfg.label;
+    $('dt-lb-modes').querySelectorAll('.filter-chip').forEach((c, i) => c.classList.toggle('on', i === idx));
+    const table = $('dt-lb');
+    table.innerHTML = '<tr><td class="lb-note">Loading…</td></tr>';
+    for (let t = 0; !window.LeaderboardSDK && t < 30; t++) await new Promise(r => setTimeout(r, 100));
+    if (seq !== lbSeq) return;
+    if (!window.LeaderboardSDK) { table.innerHTML = '<tr><td class="lb-note">Leaderboard unavailable</td></tr>'; return; }
+    try {
+      const res = await LeaderboardSDK.board(cfg.boardId, { limit: 10 });
+      if (seq !== lbSeq) return;
+      const rows = (res.top || []).map((e, i) => {
+        const medal = ['🥇', '🥈', '🥉'][i] || String(i + 1);
+        return '<tr class="' + (e.isMe ? 'lb-me' : '') + '"><td class="lb-rank">' + medal + '</td>' +
+          '<td class="lb-who">' + esc(e.emblem || '') + ' ' + esc(e.name || 'Player') + ' ' + lbMeta(e, cfg) + '</td>' +
+          '<td class="lb-score">' + lbScore(e.score, cfg) + '</td></tr>';
+      });
+      if (res.me && res.rank > 10) {
+        rows.push('<tr class="lb-me"><td class="lb-rank">' + res.rank + '</td><td class="lb-who">' + esc(res.me.emblem || '') +
+          ' ' + esc(res.me.name || 'You') + '</td><td class="lb-score">' + lbScore(res.me.score, cfg) + '</td></tr>');
+      }
+      table.innerHTML = rows.join('') || '<tr><td class="lb-note">No scores yet. Be the first!</td></tr>';
+    } catch (e) {
+      if (seq === lbSeq) table.innerHTML = '<tr><td class="lb-note">Couldn\'t reach the leaderboard</td></tr>';
+    }
+  }
+
+  /* ── Gamepad wiring ───────────────────────────────────────────────────── */
+  function onPadBack() {
+    if ($('details-modal').classList.contains('open')) closeDetails();
+    else if ($('profile-modal').classList.contains('open')) closeProfile();
+  }
+  PadNav.start({ onBack: onPadBack });
+
+  // Right stick scrolls (the page, or an open sheet).
+  (function stickScroll() {
+    requestAnimationFrame(stickScroll);
+    if (currentGame || launching) return;
+    const ry = Pad.axis('ry');
+    if (ry) PadNav.scroll(Math.sign(ry) * ry * ry * 28);
+  })();
+
+  function focusedGame() {
+    const cur = PadNav.current;
+    const id = cur && cur.dataset && cur.dataset.gameId;
+    return games.find(x => x.id === id) || null;
+  }
+  Pad.onPress((btn) => {
+    if (currentGame || launching) return;   // the game frame owns the pad
+    const modalOpen = document.querySelector('.modal.open') || !$('pad-help').hidden;
+    if (modalOpen) return;
+    if (btn === 'y') openProfile(false);
+    else if (btn === 'x') { const g = focusedGame(); if (g) openDetails(g); }
+    else if (btn === 'lb') cycleCategory(-1);
+    else if (btn === 'rb') cycleCategory(1);
+  });
+
+  /* ── "No controller detected" → tell people how to fix it ──────────────
+     Edge on Xbox boots in cursor mode: the controller drives the pointer and
+     the Gamepad API sees nothing. Pop the explainer a few seconds in and take
+     it away the instant a pad reports in. */
+  const PAD_HELP_DELAY = 4000;
+  let padHelpTimer = null;
+  let padHelpDismissed = false;
+  function showPadHelp() {
+    if (padHelpDismissed || Pad.connected) return;
+    if (currentGame || $('profile-modal').classList.contains('open')) { armPadHelp(); return; }
+    $('pad-help').hidden = false;
+    PadNav.refresh();
+    PadNav.focus($('ph-dismiss'));
+  }
+  function hidePadHelp() {
+    const wasOpen = !$('pad-help').hidden;
+    $('pad-help').hidden = true;
+    if (padHelpTimer) { clearTimeout(padHelpTimer); padHelpTimer = null; }
+    return wasOpen;
+  }
+  function armPadHelp() {
+    if (padHelpTimer) clearTimeout(padHelpTimer);
+    padHelpTimer = setTimeout(showPadHelp, PAD_HELP_DELAY);
+  }
+  $('ph-dismiss').addEventListener('click', () => {
+    padHelpDismissed = true;
+    hidePadHelp();
+    focusFirstCard();
+  });
+  $('pad-status').addEventListener('click', () => {
+    if (Pad.connected) return;
+    padHelpDismissed = false;
+    hidePadHelp();
+    showPadHelp();
+  });
+  window.addEventListener('padconnect', () => {
+    const el = $('pad-status');
+    el.textContent = '🎮 Controller connected';
+    el.classList.add('on');
+    if (hidePadHelp() && !document.querySelector('.modal.open')) focusFirstCard();
+    if (!currentGame) Pad.rumble(150, 0.4, 0.6);
+  });
+  window.addEventListener('paddisconnect', () => {
+    const el = $('pad-status');
+    el.textContent = 'No controller detected — how to fix';
+    el.classList.remove('on');
+    armPadHelp();
+  });
+
+  // Keyboard drives the same navigator (arrows, Enter, Esc, I = info, Q/E = category).
+  document.addEventListener('keydown', (e) => {
+    if (currentGame || launching) return;   // keys belong to the game frame
+    const t = e.target || document.activeElement;
+    const typing = t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA');
+    if (typing && e.key !== 'Escape') return;
+    const map = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
+    const modalOpen = document.querySelector('.modal.open') || !$('pad-help').hidden;
+    if (map[e.key]) { PadNav.move(map[e.key]); e.preventDefault(); }
+    else if (e.key === 'Enter') { PadNav.press('a'); e.preventDefault(); }
+    else if (e.key === 'Escape') { PadNav.press('b'); }
+    else if (!modalOpen && (e.key === 'i' || e.key === 'I')) { const g = focusedGame(); if (g) openDetails(g); }
+    else if (!modalOpen && (e.key === 'q' || e.key === 'Q')) cycleCategory(-1);
+    else if (!modalOpen && (e.key === 'e' || e.key === 'E')) cycleCategory(1);
+  });
+
+  /* ── Boot ─────────────────────────────────────────────────────────────── */
+  // xbox/?noconsole=1 clears the remembered "console" preference and bounces
+  // back to the desktop site, so nobody can get stuck down here.
+  if (/[?&]noconsole\b/.test(location.search)) {
+    lsSet('gl_edition', 'web');
+    location.replace('../?noconsole=1');
+    return;
+  }
+
+  Promise.all([
+    fetch('../games.json', { cache: 'no-cache' }).then(r => r.json()),
+    fetch('../covers/manifest.json', { cache: 'no-cache' }).then(r => r.json()).catch(() => ({})),
+  ]).then(([d, manifest]) => {
+    // Newest first, like the launcher's default "release" order.
+    games = (Array.isArray(d) ? d : (d.games || [])).filter(g => g.gamepad === true).reverse();
+    coverVer = manifest || {};
+    refreshChip();
+    render(null);
+    setTimeout(() => {
+      $('launch-loading').classList.add('ll-done');
+      setTimeout(() => $('launch-loading').remove(), 500);
+      if (!playerName()) openProfile(true);
+      else focusFirstCard();
+      if (!Pad.connected) armPadHelp();
+    }, 650);
+  }).catch(() => {
+    $('launch-loading').remove();
+    $('main').innerHTML = '<div class="empty">Couldn\'t load the game list. Check your connection and reload.</div>';
+  });
+})();
+</script>
+</body>
+</html>

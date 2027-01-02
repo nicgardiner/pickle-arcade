@@ -210,6 +210,77 @@
 </style>
 </head>
 <body>
+<!-- SPLASH (generated: _dev/splash) -->
+<style>
+#splash { --s: clamp(7px, min(1vw, 1.7778vh), 40px); position: fixed; inset: 0; z-index: 2147483000; overflow: hidden; cursor: none; display: grid; place-items: center; transform: none; font: 400 var(--s)/1 system-ui, sans-serif; background: radial-gradient(circle at 50% 50%, #4a2391, #140829 80%); }
+#splash * { box-sizing: border-box; margin: 0; padding: 0; }
+#splash .sp-box { position: relative; font-size: calc(var(--s) * 1.5); }
+#splash .sp-box * { position: absolute; display: block; max-width: none; max-height: none; min-width: 0; overflow: visible; }
+#splash .sp-by { position: absolute; left: 0; right: 0; top: 66%; text-align: center; white-space: nowrap; font: 600 max(16px, calc(var(--s) * 1.35))/1.2 system-ui, sans-serif; }
+#splash.go { animation: sp-out .22s ease-in both; }
+@keyframes sp-out { to { opacity: 0; } }
+@keyframes sp-spin { to { transform: rotate(1turn); } }
+@keyframes sp-bob { 0%, 100% { transform: translateY(.3em); } 50% { transform: translateY(-.3em); } }
+@keyframes sp-blink { 50% { opacity: .15; } }
+#splash .sp-rk{animation:spk-rk 1.100s ease-in-out infinite}#splash .sp-fl{transform-origin:100% 50%;animation:spk-fl .13s infinite alternate}#splash .sp-st{animation:spk-st .9s linear infinite}
+@keyframes spk-rk{0%,100%{transform:translateY(.25em) rotate(-5deg)}50%{transform:translateY(-.3em) rotate(-9deg)}}@keyframes spk-fl{to{transform:scale(.6,.8)}}@keyframes spk-st{0%{transform:none;opacity:0}20%,70%{opacity:.8}100%{transform:translateX(-12em);opacity:0}}
+#splash .sp-by { font-family:'Arial Black',sans-serif;color:#ffe94a }
+</style>
+<div id="splash" data-min="1000" data-out="230" role="status" aria-label="Loading"><div class="sp-box" style="width:12em;height:8em"><i  style="left:8em;top:0.1em;width:2.6em;height:2.6em;background:#5fd7e8;border-radius:50%;box-shadow:inset -.6em -.4em 0 #3a9fc4"></i><i class="sp-st" style="left:12em;top:1.5em;width:0.9em;height:0.14em;background:#ffe94a;border-radius:1em;animation-delay:-0.1s"></i><i class="sp-st" style="left:12em;top:3.4em;width:0.9em;height:0.14em;background:#ffe94a;border-radius:1em;animation-delay:-0.5s"></i><i class="sp-st" style="left:12em;top:5.6em;width:0.9em;height:0.14em;background:#ffe94a;border-radius:1em;animation-delay:-0.75s"></i><i class="sp-st" style="left:12em;top:7em;width:0.9em;height:0.14em;background:#ffe94a;border-radius:1em;animation-delay:-0.3s"></i><i class="sp-rk" style="left:1.6em;top:1.7em;width:8em;height:5em;"><svg class="sp-fl" viewBox="0 0 19 16" style="left:0.1em;top:1.7em;width:1.9em;height:1.6em;"><path d="M19 1V15L0 8Z" fill="#ffe94a" /><path d="M19 4V12L8 8Z" fill="#fff" /></svg><svg  viewBox="0 0 64 50" style="left:1.6em;top:0em;width:6.4em;height:5em;"><g stroke="#1d0b3d" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="M12 14L2 3H20L28 12ZM12 36L2 47H20L28 38Z" fill="#ff6ac1" /><path d="M4 14Q30 4 46 12Q60 18 63 25Q60 32 46 38Q30 46 4 36Z" fill="#ffe94a" /><circle cx="41" cy="25" r="7" fill="#8ff0ff" /><rect x="12" y="8" width="9" height="7" fill="#5fd7e8" rx="2"/><rect x="22" y="38" width="9" height="7" fill="#5fd7e8" rx="2"/></g><path d="M20 21C15 15 9 21 20 31C31 21 25 15 20 21Z" fill="#ff4f7b" /></svg></i></div><p class="sp-by">A game by Jertal</p></div>
+<script>
+// Loading screen core (same in every game; source: _dev/splash/core.js). The markup above is on screen from the first
+// paint and lifts by itself once the page has loaded and drawn a few frames (data-on="selector": also wait for that element;
+// data-manual: the game calls SPLASH.done()). CSS animations named sp-load* are progress: done() runs them quickly to their
+// end, adds .go (the fade), then removes everything after data-out ms. Any key, click or pad button skips the data-min
+// wait. While it is up no key, click or pad button reaches the game.
+window.SPLASH = (() => {
+  const el = document.getElementById('splash'), RUN = 200, eat = ['keydown', 'keyup', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend', 'wheel'];
+  let t0 = performance.now(), ready = false, skipped = false, going = false, loaded = false, n = 0, held = false, modal = null;
+  // Outside <body> (some games move everything in it into a scaled stage) and in the top layer (nothing draws above it).
+  const raise = () => { if (!el.showPopover) return; el.popover = 'manual'; if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); };
+  el.style.cssText += ';width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;padding:0';
+  document.documentElement.append(el);
+  raise();
+  requestAnimationFrame(() => { t0 = performance.now(); });
+  const pads = navigator.getGamepads ? navigator.getGamepads.bind(navigator) : () => [], pressed = () => [...pads()].some((p) => p && p.buttons.some((b) => b.pressed));
+  navigator.getGamepads = () => (SP.up || (held && (held = pressed())) ? [] : pads());   // a button held through the lift counts once let go
+  const hush = (e) => { e.stopImmediatePropagation(); if (e.type === 'keydown' || e.type === 'pointerdown') SP.skip(); };
+  const end = () => { if (!SP.up) return; held = pressed(); SP.up = false; for (const t of eat) removeEventListener(t, hush, true); el.remove(); };
+  const go = () => {
+    if (going || !ready) return;
+    const wait = skipped ? 0 : t0 + +el.dataset.min - performance.now();
+    if (wait > 0) return void setTimeout(go, wait);
+    going = true;
+    let run = 0;
+    for (const a of el.getAnimations({ subtree: true })) {
+      const left = /^sp-load/.test(a.animationName) ? a.effect.getComputedTiming().endTime - a.currentTime : 0;
+      if (left > RUN) { a.updatePlaybackRate(left / RUN); run = RUN; }
+    }
+    setTimeout(() => {
+      el.classList.add('go');
+      setTimeout(end, +el.dataset.out);
+    }, run);
+  };
+  const SP = { up: true, skip() { skipped = true; go(); }, done() { if (ready) return; ready = true; go(); }, end };
+  for (const t of eat) addEventListener(t, hush, { capture: true, passive: false });
+  if ('manual' in el.dataset) addEventListener('error', () => { if (!ready) end(); });   // a game that failed to start can't call done()
+  addEventListener('load', () => { loaded = true; });
+  addEventListener('DOMContentLoaded', () => setTimeout(() => { loaded = true; }, 2500));   // offline, a web font can hold 'load' back
+  requestAnimationFrame(function tick() {
+    if (!SP.up) return;
+    requestAnimationFrame(tick);
+    const m = document.querySelector('dialog:modal');   // a <dialog> the game opened meanwhile went on top: go back over it
+    if (m && m !== modal) { modal = m; raise(); }
+    if (!skipped && pressed()) SP.skip();
+    if ('manual' in el.dataset || !loaded) return;
+    if (el.dataset.on && performance.now() - t0 < 15000 && !document.querySelector(el.dataset.on)) return;
+    if (++n > 4) SP.done();
+  });
+  return SP;
+})();
+</script>
+<script>for (let i = 0; i < 4; i++) document.write('<scr' + 'ipt src="data:text/javascript,' + i + '"></scr' + 'ipt>');</script>
+<!-- /SPLASH -->
 <canvas id="hud"></canvas>
 <div id="ui"></div>
 <!-- Pickle Game Library -->
@@ -1643,15 +1714,15 @@ const dailyScore=(win)=>G.kills+G.region*100+G.bosses*250+(win?500:0);
 
 // ---------- music: procedural chiptune per region, harder for bosses/events ----------
 let musGain=null;
-const MUS={step:0,next:0,bpm:116,lead:null,timer:null};
+const MUS={step:0,next:0,bpm:116,lead:null,timer:null,out:null,log:[],key:''};
 const midiF=n=>440*Math.pow(2,(n-69)/12);
 const PROG=[[[48,'M'],[43,'M'],[45,'m'],[41,'M']],[[45,'m'],[41,'M'],[48,'M'],[43,'M']],[[45,'m'],[41,'M'],[46,'M'],[44,'a']],[[50,'a'],[46,'M'],[48,'a'],[44,'M']]];
 const BOSSPROG=[[45,'m'],[46,'M'],[45,'m'],[44,'M']];
 const QUAL={M:[0,4,7,12],m:[0,3,7,12],a:[0,4,8,12]};
 function musicMode(){if(!G||state==='over')return 'off';if(G.demo||state==='title'||state==='hangar'||state==='loadout'||state==='codex'||state==='ach'||state==='quests'||state==='dailies')return 'title';if(G.phase==='dead')return 'off';if(G.phase==='boss'||(G.mini&&!G.mini.dead))return 'boss';return G.event||G.weather?'event':'travel'}
-function mnote(t,type,f,dur,vol){const o=AC.createOscillator(),g=AC.createGain();o.type=type;o.frequency.setValueAtTime(f,t);g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol,t+.008);g.gain.exponentialRampToValueAtTime(.0001,t+dur);o.connect(g);g.connect(musGain);o.start(t);o.stop(t+dur+.05)}
-function mdrum(t,dur,vol,freq,hp){const s=AC.createBufferSource();s.buffer=noiseBuf;const f=AC.createBiquadFilter();f.type=hp?'highpass':'lowpass';f.frequency.value=freq;const g=AC.createGain();g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.0001,t+dur);s.connect(f);f.connect(g);g.connect(musGain);s.start(t);s.stop(t+dur+.02)}
-function mkick(t){const o=AC.createOscillator(),g=AC.createGain();o.type='sine';o.frequency.setValueAtTime(130,t);o.frequency.exponentialRampToValueAtTime(40,t+.14);g.gain.setValueAtTime(.32,t);g.gain.exponentialRampToValueAtTime(.0001,t+.16);o.connect(g);g.connect(musGain);o.start(t);o.stop(t+.2)}
+function mnote(t,type,f,dur,vol){const o=AC.createOscillator(),g=AC.createGain();o.type=type;o.frequency.setValueAtTime(f,t);g.gain.setValueAtTime(0,t);g.gain.linearRampToValueAtTime(vol,t+.008);g.gain.exponentialRampToValueAtTime(.0001,t+dur);o.connect(g);g.connect(MUS.out);o.start(t);o.stop(t+dur+.05)}
+function mdrum(t,dur,vol,freq,hp){const s=AC.createBufferSource();s.buffer=noiseBuf;const f=AC.createBiquadFilter();f.type=hp?'highpass':'lowpass';f.frequency.value=freq;const g=AC.createGain();g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.0001,t+dur);s.connect(f);f.connect(g);g.connect(MUS.out);s.start(t);s.stop(t+dur+.02)}
+function mkick(t){const o=AC.createOscillator(),g=AC.createGain();o.type='sine';o.frequency.setValueAtTime(130,t);o.frequency.exponentialRampToValueAtTime(40,t+.14);g.gain.setValueAtTime(.32,t);g.gain.exponentialRampToValueAtTime(.0001,t+.16);o.connect(g);g.connect(MUS.out);o.start(t);o.stop(t+.2)}
 function playStep(t,s){
   const mode=musicMode();if(mode==='off')return;
   const prog=mode==='boss'?BOSSPROG:PROG[G?G.region%NREG:0],bar=Math.floor(s/16)%4,beat=s%16,[root,q]=prog[bar],ch=QUAL[q];
@@ -1662,8 +1733,13 @@ function playStep(t,s){
   if((mode==='event'||mode==='boss')&&beat%2===0&&MUS.lead){const deg=MUS.lead[(bar*8+beat/2)%32];if(deg!==null)mnote(t,mode==='boss'?'sawtooth':'square',midiF(root+24+ch[deg]),.16,.028)}
   if(s===0||!MUS.lead)MUS.lead=Array.from({length:32},()=>NATIVE_RANDOM()<.35?null:Math.floor(NATIVE_RANDOM()*4));
 }
-function scheduleMusic(){if(!AC||!musGain)return;if(MUS.next<AC.currentTime-.5)MUS.next=AC.currentTime+.05;
-  while(MUS.next<AC.currentTime+.15){playStep(MUS.next,MUS.step);MUS.next+=60/MUS.bpm/4;MUS.step=(MUS.step+1)%64}}
+function scheduleMusic(){if(!AC||!musGain)return;const now=AC.currentTime,key=musicMode()+(G?G.region:0);
+  if(!MUS.out||key!==MUS.key){const i=MUS.log.findIndex(e=>e[0]>=now+.05),old=MUS.out;MUS.key=key;
+    if(!old||i>=0){MUS.out=AC.createGain();MUS.out.connect(musGain)}
+    if(old&&i>=0){[MUS.next,MUS.step]=MUS.log[i];MUS.log.length=i;old.gain.setValueAtTime(1,MUS.next-.04);old.gain.linearRampToValueAtTime(0,MUS.next);setTimeout(()=>old.disconnect(),500)}}
+  MUS.log=MUS.log.filter(e=>e[0]>=now);
+  while(MUS.next<now+1.2){if(MUS.next>=now){MUS.log.push([MUS.next,MUS.step]);playStep(MUS.next,MUS.step)} // after a longer stall: skip the missed steps
+    MUS.next+=60/MUS.bpm/4;MUS.step=(MUS.step+1)%64}}
 function musicInit(){if(!AC||musGain)return;musGain=AC.createGain();musGain.gain.value=muted?0:.12*SET.music;musGain.connect(AC.destination);MUS.next=AC.currentTime+.1;MUS.timer=setInterval(scheduleMusic,40)}
 
 // ---------- feature actions from menus ----------

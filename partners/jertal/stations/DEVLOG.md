@@ -35,4 +35,4 @@ the integration is a block inserted inside the module just before `applySettings
   3D-anchored labels get `scale(glUi)` instead of zoom.
 
 Achievement / stat ids must stay in step with `entry.json` (`npm test` checks both directions).
-Nic's Electron screenshot harness for this game stayed in his `_dev/stations/tools/` (it needs his local static server).
+Nic's Electron screenshot harness for this game is in `work/tools/` on his machine (not committed) (it needs his local static server).

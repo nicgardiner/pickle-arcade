@@ -52,7 +52,10 @@ degrades to a WARN and everything else runs unchanged.
 | 10 | `dependencies & build.files` | anything in `dependencies` other than `electron-updater` — the unused `firebase` package added 116 MB to every installer — and any missing `build.files` exclusion (`!_dev/**`, `!web/**`, `!test/**`, …) |
 | 11 | `root shippability` | files in the project root that aren't launcher files, games from games.json, or known infra. `build.files` starts with `**/*`, so scratch work left in the root ships (WARN) |
 
-| 12 | `vendored engines` | a game loading three.js or cannon from a CDN (it would be a black screen offline); a `./vendor/…` path, a `three/addons/…` import mapped into `vendor/`, or a relative import inside a vendored file that doesn't exist with exact case; vendored files no game uses (WARN, LICENSE files exempt). See CLAUDE.md "Vendored engines" |
+| 12 | `vendored engines` | a game loading three.js, cannon or PeerJS from a CDN (it would be a black screen offline; partner games may keep a PeerJS CDN); `lobby-sdk.js` with any CDN URL besides its one PeerJS fallback, or a `vendor/…` path in it that doesn't exist; a `./vendor/…` path, a `three/addons/…` import mapped into `vendor/`, or a relative import inside a vendored file that doesn't exist with exact case; vendored files no game uses (WARN, LICENSE files exempt). See CLAUDE.md "Vendored engines" |
+| 13 | `gamepad (console edition)` | a non-boolean `gamepad`; `"gamepad": true` on a game with no `getGamepads` call (base64 `data:text/javascript` modules are decoded first, for bundled builds like Glitchline); pad code with no `gamepad` flag (WARN — onboarding decides); a missing Console Edition shell file (`web/console/*`, `web/console-bridge.js`) or a syntax error in the shell's inline script. See `web/console/README.md` |
+| 14 | `loading screens` | a game without exactly one loading screen block (three games with their own are listed in `OWN_LOADER`), one without the `#splash { … background: … #rrggbb }` rule main.js reads, or a third-party game whose loader doesn't say "by <developer>" |
+| 15 | `audio timing` | a game that writes music under 0.6 s ahead of the audio clock, or asks for `latencyHint: 'interactive'` without being an instrument (`INSTRUMENTS`): both stutter on a busy PC. Fix: `.claude/skills/game-audio/SKILL.md`, "It must not stutter" |
 
 ### Known deviation
 

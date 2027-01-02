@@ -957,6 +957,7 @@ kbd {
   font-weight: 700;
 }
 .vol-row { cursor: pointer; }
+.vol-row span { min-width: 4em; }
 .vol {
   --p: 100%;
   appearance: none;
@@ -1357,6 +1358,76 @@ kbd {
 </style>
 </head>
 <body>
+<!-- SPLASH (generated: _dev/splash) -->
+<style>
+#splash { --s: clamp(7px, min(1vw, 1.7778vh), 40px); position: fixed; inset: 0; z-index: 2147483000; overflow: hidden; cursor: none; display: grid; place-items: center; transform: none; font: 400 var(--s)/1 system-ui, sans-serif; background: radial-gradient(circle at 50% 50%, #fbf6e9, #e8dec9 80%); }
+#splash * { box-sizing: border-box; margin: 0; padding: 0; }
+#splash .sp-box { position: relative; font-size: calc(var(--s) * 1.5); }
+#splash .sp-box * { position: absolute; display: block; max-width: none; max-height: none; min-width: 0; overflow: visible; }
+#splash .sp-by { position: absolute; left: 0; right: 0; top: 66%; text-align: center; white-space: nowrap; font: 600 max(16px, calc(var(--s) * 1.35))/1.2 system-ui, sans-serif; }
+#splash.go { animation: sp-out .22s ease-in both; }
+@keyframes sp-out { to { opacity: 0; } }
+@keyframes sp-spin { to { transform: rotate(1turn); } }
+@keyframes sp-bob { 0%, 100% { transform: translateY(.3em); } 50% { transform: translateY(-.3em); } }
+@keyframes sp-blink { 50% { opacity: .15; } }
+#splash .sp-ca{animation:spk-ca 1.500s cubic-bezier(.5,0,.4,1) infinite}
+@keyframes spk-ca{0%{transform:none;opacity:0}10%,86%{opacity:1}86%{transform:translateX(6.300em)}100%{transform:translateX(6.300em);opacity:0}}
+</style>
+<div id="splash" data-min="500" data-out="230" role="status" aria-label="Loading"><div class="sp-box" style="width:13em;height:5em"><svg  viewBox="0 0 130 18" style="left:0em;top:2.2em;width:13em;height:1.8em;"><rect x="12" y="1" width="106" height="14" fill="#fff" rx="7" stroke="#d8cbb0" stroke-width="1.500"/><path d="M24 8H106" fill="none" stroke="#d8cbb0" stroke-width="1.200" stroke-dasharray="5 5"/></svg><svg  viewBox="0 0 26 30" style="left:0em;top:0.8em;width:2.6em;height:3em;"><path d="M2 13L13 3L24 13Z" fill="#c94f4f" /><rect x="4" y="13" width="18" height="15" fill="#e56a66" /><rect x="10" y="19" width="6" height="9" fill="#fff2e6" /></svg><svg  viewBox="0 0 30 35" style="left:10em;top:0.3em;width:3em;height:3.5em;"><rect x="1" y="6" width="28" height="28" fill="#e56a66" rx="2"/><rect x="1" y="6" width="28" height="6" fill="#c94f4f" rx="2"/><rect x="6" y="16" width="6" height="6" fill="#fff2e6" /><rect x="18" y="16" width="6" height="6" fill="#fff2e6" /><rect x="11" y="26" width="8" height="8" fill="#fff2e6" /></svg><svg class="sp-ca" viewBox="0 0 19 13" style="left:2.3em;top:2.3em;width:1.9em;height:1.3em;"><rect x="1" y="1" width="17" height="10" fill="#e2524e" rx="3"/><rect x="10" y="2.5" width="4" height="7" fill="#ffe3dc" rx="1"/><rect x="3" y="2.5" width="3" height="7" fill="#b93b3b" rx="1"/></svg></div></div>
+<script>
+// Loading screen core (same in every game; source: _dev/splash/core.js). The markup above is on screen from the first
+// paint and lifts by itself once the page has loaded and drawn a few frames (data-on="selector": also wait for that element;
+// data-manual: the game calls SPLASH.done()). CSS animations named sp-load* are progress: done() runs them quickly to their
+// end, adds .go (the fade), then removes everything after data-out ms. Any key, click or pad button skips the data-min
+// wait. While it is up no key, click or pad button reaches the game.
+window.SPLASH = (() => {
+  const el = document.getElementById('splash'), RUN = 200, eat = ['keydown', 'keyup', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend', 'wheel'];
+  let t0 = performance.now(), ready = false, skipped = false, going = false, loaded = false, n = 0, held = false, modal = null;
+  // Outside <body> (some games move everything in it into a scaled stage) and in the top layer (nothing draws above it).
+  const raise = () => { if (!el.showPopover) return; el.popover = 'manual'; if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); };
+  el.style.cssText += ';width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;padding:0';
+  document.documentElement.append(el);
+  raise();
+  requestAnimationFrame(() => { t0 = performance.now(); });
+  const pads = navigator.getGamepads ? navigator.getGamepads.bind(navigator) : () => [], pressed = () => [...pads()].some((p) => p && p.buttons.some((b) => b.pressed));
+  navigator.getGamepads = () => (SP.up || (held && (held = pressed())) ? [] : pads());   // a button held through the lift counts once let go
+  const hush = (e) => { e.stopImmediatePropagation(); if (e.type === 'keydown' || e.type === 'pointerdown') SP.skip(); };
+  const end = () => { if (!SP.up) return; held = pressed(); SP.up = false; for (const t of eat) removeEventListener(t, hush, true); el.remove(); };
+  const go = () => {
+    if (going || !ready) return;
+    const wait = skipped ? 0 : t0 + +el.dataset.min - performance.now();
+    if (wait > 0) return void setTimeout(go, wait);
+    going = true;
+    let run = 0;
+    for (const a of el.getAnimations({ subtree: true })) {
+      const left = /^sp-load/.test(a.animationName) ? a.effect.getComputedTiming().endTime - a.currentTime : 0;
+      if (left > RUN) { a.updatePlaybackRate(left / RUN); run = RUN; }
+    }
+    setTimeout(() => {
+      el.classList.add('go');
+      setTimeout(end, +el.dataset.out);
+    }, run);
+  };
+  const SP = { up: true, skip() { skipped = true; go(); }, done() { if (ready) return; ready = true; go(); }, end };
+  for (const t of eat) addEventListener(t, hush, { capture: true, passive: false });
+  if ('manual' in el.dataset) addEventListener('error', () => { if (!ready) end(); });   // a game that failed to start can't call done()
+  addEventListener('load', () => { loaded = true; });
+  addEventListener('DOMContentLoaded', () => setTimeout(() => { loaded = true; }, 2500));   // offline, a web font can hold 'load' back
+  requestAnimationFrame(function tick() {
+    if (!SP.up) return;
+    requestAnimationFrame(tick);
+    const m = document.querySelector('dialog:modal');   // a <dialog> the game opened meanwhile went on top: go back over it
+    if (m && m !== modal) { modal = m; raise(); }
+    if (!skipped && pressed()) SP.skip();
+    if ('manual' in el.dataset || !loaded) return;
+    if (el.dataset.on && performance.now() - t0 < 15000 && !document.querySelector(el.dataset.on)) return;
+    if (++n > 4) SP.done();
+  });
+  return SP;
+})();
+</script>
+<script>for (let i = 0; i < 4; i++) document.write('<scr' + 'ipt src="data:text/javascript,' + i + '"></scr' + 'ipt>');</script>
+<!-- /SPLASH -->
 <div id="app">
   <canvas id="world"></canvas>
   <div id="hud"></div>
@@ -9697,6 +9768,510 @@ kbd {
 })(globalThis.BW = globalThis.BW || {});
 
 
+/* ===== ui/music.js ===== */
+/* Busy Byways — BW.Music: the town band. One tune in D major (the key the game's own bells and road
+   ticks are pitched in), played by more people as the town grows.
+
+   Size 0..6 is hamlet → metropolis (SIZES, by building count): thumb piano alone, then bass and shaker,
+   guitar and whistle, drums, electric piano and clarinet, strings, brass. Tempo creeps up with it.
+   The menu plays the same tune on a music box. While a warehouse is close to closing the tune gives
+   way to a minor vamp with a turn-signal tick, and comes back from the top of a chorus when it's safe.
+
+   Every note is a sample this file renders once (a few ms each, one per tick while idle), so a note
+   costs the audio thread a buffer and a gain. Notes are written LEAD seconds ahead: anything that must
+   react NOW (muffle, stop, volume) moves gains; only the choice of notes lags, by up to a bar.
+   Driven by BW.Audio (`set` + `tick`, ten times a second). Listen to any size: harness/music-lab.html. */
+(function (BW) {
+  'use strict';
+
+  const LEAD = 1.2;
+  const TAU = Math.PI * 2;
+
+  // Buildings in town at which each size begins: roughly one step a week for a healthy city.
+  const SIZES = [0, 7, 17, 29, 44, 62, 84];
+  const BPM = [86, 90, 94, 98, 102, 106, 110];
+  const MENU_BPM = 80;
+
+  // ---- the tune ---------------------------------------------------------------------------
+  // b = bass note, v = the four-note voicing everything harmonic is built from (midi).
+  const CH = {
+    D: { b: 38, v: [57, 62, 64, 66] }, Dx: { b: 42, v: [57, 62, 66, 69] },
+    Fm: { b: 42, v: [57, 61, 64, 66] }, G: { b: 43, v: [55, 59, 62, 66] },
+    A: { b: 45, v: [57, 61, 64, 71] }, A7: { b: 45, v: [55, 61, 64, 69] },
+    As: { b: 45, v: [55, 59, 62, 64] }, Bm: { b: 47, v: [57, 59, 62, 66] },
+    Em: { b: 40, v: [55, 59, 62, 64] },
+  };
+  // One chord a bar; melodies are eighth notes, 0 = hold.
+  const SEC = {
+    In: { ch: ['D', 'G', 'D', 'As'] },
+    A: { ch: ['D', 'Fm', 'G', 'A', 'Bm', 'G', 'Em', 'A7'], mel: [
+      78, 0, 0, 76, 74, 0, 69, 0, 81, 0, 0, 78, 76, 0, 0, 0, 74, 0, 0, 76, 78, 0, 74, 0, 76, 0, 0, 0, 0, 0, 69, 71,
+      74, 0, 0, 76, 78, 0, 81, 0, 83, 0, 0, 81, 78, 0, 0, 0, 79, 0, 78, 0, 76, 0, 74, 0, 76, 0, 0, 73, 0, 0, 69, 0] },
+    A2: { ch: ['D', 'Fm', 'G', 'A', 'Bm', 'G', 'A7', 'D'], mel: [
+      78, 0, 0, 76, 74, 0, 69, 0, 81, 0, 0, 78, 76, 0, 0, 0, 74, 0, 0, 76, 78, 0, 74, 0, 76, 0, 0, 0, 0, 0, 69, 71,
+      74, 0, 0, 76, 78, 0, 81, 0, 83, 0, 0, 81, 79, 0, 78, 0, 76, 0, 78, 0, 73, 0, 76, 0, 74, 0, 0, 0, 0, 0, 0, 0] },
+    B: { ch: ['G', 'A', 'Fm', 'Bm', 'G', 'A7', 'D', 'As'], mel: [
+      83, 0, 83, 81, 83, 0, 86, 0, 81, 0, 0, 78, 76, 0, 0, 0, 81, 0, 81, 78, 81, 0, 85, 0, 83, 0, 0, 78, 74, 0, 0, 0,
+      79, 0, 79, 78, 79, 0, 83, 0, 81, 0, 79, 0, 76, 0, 73, 0, 74, 0, 0, 76, 78, 0, 81, 0, 76, 0, 0, 0, 0, 0, 0, 0] },
+    C: { ch: ['Bm', 'Fm', 'G', 'Dx', 'Em', 'Bm', 'G', 'As'], mel: [
+      78, 0, 0, 0, 0, 0, 76, 0, 73, 0, 0, 0, 0, 0, 0, 0, 74, 0, 0, 0, 0, 0, 76, 78, 81, 0, 0, 0, 0, 0, 0, 0,
+      79, 0, 0, 0, 0, 0, 78, 76, 78, 0, 0, 0, 74, 0, 0, 0, 71, 0, 0, 74, 0, 0, 78, 0, 76, 0, 0, 0, 0, 0, 0, 0] },
+    I: { ch: ['D', 'G', 'D', 'As', 'Em', 'A7', 'D', 'As'], licks: true },
+    T: { ch: ['Bm', 'G', 'Em', 'Fm'] },          // a warehouse is about to close
+  };
+  const TOWN = ['A', 'A2', 'B', 'A2', 'I', 'C', 'A2', 'I'];
+  const MENU = ['A', 'A2', 'I', 'C', 'A2', 'In'];
+  const PENTA = [69, 71, 74, 76, 78, 81, 83];
+  const LICKS = [[0, 3, 4, 6], [0, 2, 3, 6], [2, 3, 4, 7], [0, 1, 4]];
+  const ARPS = [
+    [0, -1, 2, -1, 3, -1, 2, 1], [3, -1, 1, -1, 2, -1, 1, -1], [0, 1, 2, 3, -1, 2, -1, 1],
+    [0, 2, 1, 3, 2, 1, 3, 2], [0, 2, 3, 2, 1, 2, 3, 2],
+  ];
+  const SCALE = [1, 2, 4, 6, 7, 9, 11];          // D major pitch classes
+  const step = (n, d) => { do n += d; while (SCALE.indexOf(((n % 12) + 12) % 12) < 0); return n; };
+
+  // ---- instruments ------------------------------------------------------------------------
+  const hz = (m) => 440 * Math.pow(2, (m - 69) / 12);
+  let seed = 7;
+  const nz = () => { seed = (seed * 1664525 + 1013904223) >>> 0; return seed / 2147483648 - 1; };
+
+  /** Struck things: decaying partials [ratio, amp, decay s] plus a short knock. */
+  function struck(sr, f, dur, parts, knock, tone) {
+    const n = Math.floor(sr * dur), o = new Float32Array(n);
+    parts.forEach(([r, a, d]) => {
+      if (f * r > sr * 0.45) return;
+      const w = TAU * f * r / sr, k = 2 * Math.cos(w), g = Math.exp(-1 / (d * sr));
+      let y1 = 0, y2 = -Math.sin(w), e = a;
+      for (let i = 0; i < n; i++) { const y = k * y1 - y2; y2 = y1; y1 = y; o[i] += y2 * e; e *= g; }
+    });
+    let lp = 0;
+    const kn = Math.floor(sr * 0.03);
+    for (let i = 0; i < kn; i++) { lp += (nz() - lp) * tone; o[i] += lp * knock * Math.exp(-i / (sr * 0.006)); }
+    return edges(o, sr, 0.0015, 0.05);
+  }
+
+  /** One cycle of a wave with the given harmonic amplitudes. */
+  function table(amps) {
+    const t = new Float32Array(1025);
+    amps.forEach((a, h) => { for (let i = 0; i <= 1024; i++) t[i] += a * Math.sin(TAU * (h + 1) * i / 1024 + h * h * 0.7); });
+    return t;
+  }
+  /** Held things: detuned wavetable voices that move from a bright wave to a mellow one. */
+  function held(sr, f, dur, o) {
+    const n = Math.floor(sr * dur), out = new Float32Array(n);
+    const top = Math.min(o.top || 24, Math.floor(sr * 0.42 / f));
+    const lo = table(Array.from({ length: top }, (_, h) => o.lo(h + 1, f))), hi = table(Array.from({ length: top }, (_, h) => o.hi(h + 1, f)));
+    (o.det || [0]).forEach((c, v) => {
+      let p = (v * 0.37) % 1;
+      const dp = f * Math.pow(2, c / 1200) / sr;
+      let b = o.bright(0);
+      // Pitch and brightness move slowly: work them out every 32 samples, glide in between.
+      for (let j = 0; j < n; j += 32) {
+        const t = j / sr, db = (o.bright(t + 32 / sr) - b) / 32, end = Math.min(n, j + 32);
+        const vib = o.vib ? 1 + o.vib * Math.min(1, Math.max(0, (t - 0.28) / 0.4)) * Math.sin(TAU * 5.1 * t) : 1 + 0.0012 * Math.sin(TAU * (0.4 + v * 0.13) * t + v * 2);
+        const d = dp * vib * (o.bend ? 1 - o.bend * Math.exp(-t / 0.025) : 1);
+        for (let i = j; i < end; i++) {
+          p += d; if (p >= 1) p -= 1;
+          const x = p * 1024, k = x | 0, q = x - k, l = lo[k] + (lo[k + 1] - lo[k]) * q;
+          out[i] += l + (hi[k] + (hi[k + 1] - hi[k]) * q - l) * b;
+          b += db;
+        }
+      }
+    });
+    let l1 = 0, l2 = 0, a = o.amp(0);
+    for (let j = 0; j < n; j += 32) {
+      const t = j / sr, da = (o.amp(t + 32 / sr) - a) / 32, end = Math.min(n, j + 32), br = (o.breath || 0) * (0.5 + 2.2 * Math.exp(-t / 0.04));
+      for (let i = j; i < end; i++) {
+        if (br) { l1 += (nz() - l1) * 0.5; l2 += (l1 - l2) * 0.12; out[i] += (l1 - l2) * br; }
+        out[i] *= a; a += da;
+      }
+    }
+    return edges(out, sr, 0.002, 0.08);
+  }
+
+  /** A nylon string (Karplus-Strong), plucked a fifth of the way along. */
+  function string(sr, f, dur) {
+    const n = Math.floor(sr * dur), o = new Float32Array(n);
+    const P = sr / f - 0.5, N = Math.floor(P - 0.2), fr = P - N, c = (1 - fr) / (1 + fr);
+    const d = new Float32Array(N), ex = new Float32Array(N), at = Math.max(1, Math.floor(N / 5));
+    let lp = 0;
+    for (let i = 0; i < N; i++) { lp += (nz() - lp) * 0.42; ex[i] = lp; }
+    let mean = 0;
+    for (let i = 0; i < N; i++) { d[i] = ex[i] - ex[(i + N - at) % N]; mean += d[i] / N; }
+    for (let i = 0; i < N; i++) d[i] -= mean;
+    const g = Math.pow(0.001, 1 / (f * 1.9));    // -60 dB in 1.9 s
+    let k = 0, prev = 0, ax = 0, ay = 0;
+    for (let i = 0; i < n; i++) {
+      const x = d[k], y = g * 0.5 * (x + prev); prev = x;
+      const z = c * y + ax - c * ay; ax = y; ay = z;
+      d[k] = z; o[i] = x; k = k + 1 === N ? 0 : k + 1;
+    }
+    return edges(o, sr, 0.001, 0.08);
+  }
+
+  /** Drums: a pitch that drops plus filtered noise. */
+  function hit(sr, dur, o) {
+    const n = Math.floor(sr * dur), out = new Float32Array(n);
+    let p = 0, l = 0, l2 = 0;
+    for (let i = 0; i < n; i++) {
+      const t = i / sr, w = nz();
+      if (o.f) { p += (o.f + (o.f0 - o.f) * Math.exp(-t / o.fd)) / sr; out[i] += Math.sin(TAU * p) * Math.exp(-t / o.d); }
+      l += (w - l) * o.lp; l2 += (l - l2) * o.hp;
+      let e = Math.exp(-t / o.nd);
+      if (o.rise) e = Math.min(1, t / o.rise) * (t > o.rise ? Math.exp(-(t - o.rise) / o.nd) : 1);
+      if (o.flam) e = Math.max(e * 0.8, t < 0.03 ? Math.exp(-(t % 0.011) / 0.004) : 0);
+      out[i] += (l - l2) * o.n * e;
+    }
+    return edges(out, sr, 0.0008, 0.02);
+  }
+
+  function edges(o, sr, a, r) {
+    const n = o.length, na = Math.floor(a * sr), nr = Math.floor(r * sr);
+    for (let i = 0; i < na; i++) o[i] *= i / na;
+    for (let i = 0; i < nr; i++) o[n - 1 - i] *= i / nr;
+    return o;
+  }
+
+  const decay = (d) => (t) => Math.exp(-t / d);
+  const swell = (a) => (t) => { const x = Math.min(1, t / a); return x * x * (3 - 2 * x); };
+  // sr, render(sr, f), bus level, pan, reverb send, release s (0 = let it ring), lo..hi = notes to prepare.
+  const INST = {
+    kal: { sr: 32000, r: (s, f) => struck(s, f, 1.7, [[1, 1, 0.55], [2, 0.12, 0.3], [2.76, 0.1, 0.12], [5.4, 0.12, 0.05]], 0.5, 0.25), g: 0.5, pan: -0.22, rev: 0.3, lo: 54, hi: 84 },
+    box: { sr: 44100, r: (s, f) => struck(s, f, 2.2, [[1, 1, 0.75], [2, 0.3, 0.5], [3.01, 0.16, 0.3], [5.42, 0.1, 0.1]], 0.12, 0.6), g: 0.34, pan: 0.2, rev: 0.45, lo: 69, hi: 99 },
+    mar: { sr: 32000, r: (s, f) => struck(s, f, 0.8, [[1, 1, 0.2], [3.93, 0.28, 0.06], [9.2, 0.08, 0.02]], 0.7, 0.2), g: 0.4, pan: 0.24, rev: 0.2, lo: 54, hi: 72 },
+    ep: { sr: 32000, r: (s, f) => struck(s, f, 2.2, [[1, 1, 0.8], [2, 0.42, 0.4], [3, 0.2, 0.25], [4, 0.1, 0.16], [14, 0.05, 0.04]], 0.15, 0.3), g: 0.2, pan: 0.3, rev: 0.22, rel: 0.09, lo: 54, hi: 72 },
+    gtr: { sr: 32000, r: (s, f) => string(s, f, 1.5), g: 0.18, pan: -0.36, rev: 0.16, rel: 0.05, lo: 54, hi: 72 },
+    bass: { sr: 24000, r: (s, f) => held(s, f, 1.9, {
+      top: 14, lo: (h) => [1, 0.5, 0.22, 0.08][h - 1] || 0, hi: (h) => 1 / Math.pow(h, 0.75), bright: decay(0.12), amp: decay(0.75), bend: 0.02, breath: 0.15 }), g: 0.45, pan: 0, rev: 0.05, rel: 0.05, lo: 39, hi: 60 },
+    wh: { sr: 32000, r: (s, f) => held(s, f, 3.4, {
+      top: 4, lo: (h) => [1, 0.09, 0.05, 0.01][h - 1], hi: (h) => [1, 0.3, 0.12, 0.03][h - 1], bright: decay(0.09), vib: 0.0075, breath: 0.22, bend: 0.03, amp: swell(0.045) }), g: 0.35, pan: 0.06, rev: 0.4, rel: 0.05, lo: 69, hi: 87 },
+    cl: { sr: 24000, r: (s, f) => held(s, f, 3.4, {
+      top: 13, lo: (h) => (h % 2 ? 1 / Math.pow(h, 1.25) : 0.05 / h), hi: (h) => (h % 2 ? 1 / Math.pow(h, 0.9) : 0.12 / h), bright: (t) => 0.5 * Math.min(1, t / 0.5), vib: 0.003, breath: 0.08, amp: swell(0.07) }), g: 0.34, pan: 0.34, rev: 0.3, rel: 0.07, lo: 57, hi: 75 },
+    pad: { sr: 24000, r: (s, f) => held(s, f, 4.4, {
+      det: [-9, 0, 8], top: 10, lo: (h) => 1 / Math.pow(h, 2), hi: (h) => 1 / Math.pow(h, 1.4), bright: (t) => 0.5 - 0.5 * Math.cos(t * 1.6), amp: swell(0.5) }), g: 0.19, pan: 0.4, wide: 1, rev: 0.35, rel: 0.4, lo: 54, hi: 72 },
+    str: { sr: 24000, r: (s, f) => held(s, f, 4.4, {
+      det: [-11, -4, 5, 12], top: 20, lo: (h) => 1 / Math.pow(h, 1.5), hi: (h) => 1 / h, bright: (t) => Math.min(0.8, t / 2), vib: 0.003, amp: swell(0.3) }), g: 0.23, pan: 0.5, wide: 1, rev: 0.4, rel: 0.2, lo: 66, hi: 87 },
+    br: { sr: 24000, r: (s, f) => held(s, f, 1.4, {
+      det: [-6, 5], top: 18, lo: (h) => 1 / Math.pow(h, 1.6), hi: (h) => 1 / Math.pow(h, 0.7), bright: (t) => Math.min(1, t / 0.03) * Math.exp(-t / 0.16), amp: (t) => Math.min(1, t / 0.02) * (0.55 + 0.45 * Math.exp(-t / 0.2)) }), g: 0.2, pan: -0.28, rev: 0.28, rel: 0.05, lo: 57, hi: 75 },
+    kick: { sr: 32000, r: (s) => hit(s, 0.34, { f: 58, f0: 190, fd: 0.022, d: 0.11, n: 1.2, nd: 0.008, lp: 0.35, hp: 0.05 }), g: 0.42, pan: 0, rev: 0.02 },
+    snr: { sr: 44100, r: (s) => hit(s, 0.26, { f: 185, f0: 260, fd: 0.02, d: 0.05, n: 1.5, nd: 0.07, lp: 0.6, hp: 0.12 }), g: 0.26, pan: 0.05, rev: 0.2 },
+    rim: { sr: 44100, r: (s) => hit(s, 0.09, { f: 1050, f0: 1500, fd: 0.004, d: 0.016, n: 0.5, nd: 0.006, lp: 0.6, hp: 0.2 }), g: 0.28, pan: 0.12, rev: 0.25 },
+    hat: { sr: 44100, r: (s) => hit(s, 0.08, { n: 1, nd: 0.018, lp: 0.95, hp: 0.75 }), g: 0.17, pan: 0.28, rev: 0.05 },
+    shk: { sr: 44100, r: (s) => hit(s, 0.12, { n: 1, nd: 0.025, rise: 0.022, lp: 0.7, hp: 0.5 }), g: 0.14, pan: -0.3, rev: 0.1 },
+    clap: { sr: 44100, r: (s) => hit(s, 0.24, { n: 1, nd: 0.055, flam: 1, lp: 0.45, hp: 0.12 }), g: 0.2, pan: -0.08, rev: 0.3 },
+    tick: { sr: 44100, r: (s) => hit(s, 0.05, { f: 1900, f0: 2600, fd: 0.003, d: 0.009, n: 0.4, nd: 0.004, lp: 0.7, hp: 0.3 }), g: 0.36, pan: 0, rev: 0.12 },
+    tock: { sr: 44100, r: (s) => hit(s, 0.06, { f: 1250, f0: 1700, fd: 0.003, d: 0.011, n: 0.4, nd: 0.004, lp: 0.5, hp: 0.2 }), g: 0.36, pan: 0, rev: 0.12 },
+    cym: { sr: 44100, r: (s) => hit(s, 1.8, { n: 1, nd: 0.5, lp: 0.8, hp: 0.6 }), g: 0.2, pan: 0.2, rev: 0.2 },
+  };
+  const ZONE = 3;     // one sample every three semitones, bent at most one either way
+
+  function sizeOf(buildings) {
+    let k = 0;
+    while (k + 1 < SIZES.length && buildings >= SIZES[k + 1]) k++;
+    return k;
+  }
+
+  /** `out` is where the music goes; `opts.seed` makes a performance repeatable (lab, tests). */
+  function create(ctx, out, opts) {
+    let rs = (opts && opts.seed) || (Date.now() >>> 0) || 1;
+    const rnd = () => { rs = (Math.imul(rs, 1664525) + 1013904223) >>> 0; return rs / 4294967296; };
+    const chance = (p) => rnd() < p;
+
+    const cache = Object.create(null);           // 'kal60' -> AudioBuffer
+    const todo = [];
+    Object.keys(INST).forEach((k) => {
+      const q = INST[k];
+      if (!q.lo) todo.push([k, 0]);
+      else for (let z = Math.round(q.lo / ZONE) * ZONE; z <= q.hi + 1; z += ZONE) todo.push([k, z]);
+    });
+
+    const mix = ctx.createGain(), soft = ctx.createBiquadFilter(), level = ctx.createGain(), vol = ctx.createGain();
+    soft.type = 'lowpass'; soft.frequency.value = 18000; soft.Q.value = 0.4;
+    try { soft.frequency.automationRate = 'k-rate'; } catch (e) { /* older engine */ }
+    vol.gain.value = 0;
+    mix.connect(soft); soft.connect(level); level.connect(vol); vol.connect(out);
+    const verb = ctx.createConvolver();
+    verb.buffer = room();
+    verb.connect(mix);
+
+    let song = null;                             // the sounding performance: { out, send, bus }
+    let id = null;                               // whose tune this is; a new id starts from the top
+    let want = { song: null, size: 0 };
+    let muffled = false, volume = -1;
+    // Where the tune has got to. Kept while silent, so an alt-tab picks up at the same bar.
+    let kind = null, sec = 'In', bar = 0, form = 0, cycle = 0, size = 0, tense = false, notes = null;
+    let nextT = 0, queue = [], arp = ARPS[0], counter = 66;
+
+    const api = { set, tick, setVolume, sizeOf, log: null, get where() { return { sec, bar, size, tense, bpm: bpm(), on: !!song }; } };
+
+    function room() {
+      const n = Math.floor(ctx.sampleRate * 1.7), b = ctx.createBuffer(2, n, ctx.sampleRate);
+      for (let c = 0; c < 2; c++) {
+        const d = b.getChannelData(c);
+        let lp = 0;
+        for (let i = Math.floor(ctx.sampleRate * 0.012); i < n; i++) {
+          const t = i / ctx.sampleRate;
+          lp += (nz() - lp) * (0.16 + 0.5 * Math.exp(-t / 0.18));
+          d[i] = lp * Math.exp(-t / 0.33);
+        }
+        edges(d, ctx.sampleRate, 0.001, 0.2);
+      }
+      return b;
+    }
+
+    function sample(k, z) {
+      const key = k + z;
+      if (cache[key]) return cache[key];
+      const q = INST[k], d = q.r(q.sr, z ? hz(z) : 0);
+      // Same loudness for every sample (loudest quarter second), so the levels above mean something.
+      const w = Math.min(d.length, Math.floor(q.sr * 0.25));
+      let sum = 0, best = 0;
+      for (let i = 0; i < d.length; i++) { sum += d[i] * d[i]; if (i >= w) sum -= d[i - w] * d[i - w]; if (sum > best) best = sum; }
+      const g = 0.2 / Math.sqrt(best / w || 1), b = ctx.createBuffer(1, d.length, q.sr), c = b.getChannelData(0);
+      for (let i = 0; i < d.length; i++) c[i] = d[i] * g;
+      return (cache[key] = b);
+    }
+
+    function bus(k, side) {
+      const key = k + side;
+      if (song.bus[key]) return song.bus[key];
+      const q = INST[k], g = ctx.createGain(), p = ctx.createStereoPanner(), r = ctx.createGain();
+      g.gain.value = q.g; p.pan.value = side ? -q.pan : q.pan; r.gain.value = q.rev;
+      g.connect(p); p.connect(song.out); p.connect(r); r.connect(song.send);
+      return (song.bus[key] = g);
+    }
+
+    function play(e) {
+      const k = e.k, q = INST[k], z = q.lo ? Math.round(e.m / ZONE) * ZONE : 0;
+      const src = ctx.createBufferSource(), g = ctx.createGain();
+      src.buffer = sample(k, z);
+      src.playbackRate.value = z ? Math.pow(2, (e.m - z) / 12) : 1 + (rnd() - 0.5) * 0.06;
+      g.gain.value = e.v;
+      const t = Math.max(ctx.currentTime, e.t);
+      src.connect(g); g.connect(bus(k, q.wide && e.side ? 1 : 0));
+      src.start(t);
+      if (q.rel && e.d) {
+        g.gain.setValueAtTime(e.v, t + e.d);
+        g.gain.setTargetAtTime(0, t + e.d, q.rel);
+        src.stop(t + e.d + q.rel * 7);
+      }
+      if (api.log) api.log.push({ t, k, m: e.m, v: e.v, d: e.d, sec, chord: e.c });
+    }
+
+    // ---- control ----------------------------------------------------------------------
+
+    /** want = { id, song: 'town' | 'menu' | null, size, tense, muffle }. Cheap to call often. */
+    function set(w) {
+      want = w;
+      if (w.song && w.id !== id) {
+        stop(); id = w.id; kind = w.song;
+        sec = 'In'; bar = 0; form = 0; cycle = 0; tense = false; notes = null; size = w.size || 0;
+      }
+      if (!w.song || volume === 0) stop();
+      if (!!w.muffle !== muffled) {
+        muffled = !!w.muffle;
+        soft.frequency.setTargetAtTime(muffled ? 650 : 18000, ctx.currentTime, muffled ? 0.08 : 0.15);
+        level.gain.setTargetAtTime(muffled ? 0.6 : 1, ctx.currentTime, 0.12);
+      }
+    }
+
+    function setVolume(v) {
+      if (v === volume) return;
+      if (volume <= 0 && v > 0) vol.connect(out);
+      volume = v;
+      vol.gain.setTargetAtTime(v, ctx.currentTime, 0.03);
+      if (v === 0) stop();
+    }
+
+    /** Fade the performance out, notes already written included. */
+    function stop() {
+      if (!song) return;
+      const s = song, t = ctx.currentTime;
+      song = null; queue = [];
+      [s.out, s.send].forEach((n) => { n.gain.cancelScheduledValues(t); n.gain.setTargetAtTime(0, t, 0.09); });
+      setTimeout(() => { s.out.disconnect(); s.send.disconnect(); }, 900);
+    }
+
+    function start() {
+      song = { out: ctx.createGain(), send: ctx.createGain(), bus: Object.create(null) };
+      song.out.connect(mix); song.send.connect(verb);
+      nextT = ctx.currentTime + 0.12;
+      queue = [];
+    }
+
+    /** Write everything due in the next LEAD seconds (`upTo` overrides it for offline renders). */
+    function tick(upTo) {
+      if (todo.length) sample.apply(null, todo.shift());
+      if (!want.song || volume === 0) return;
+      if (!song) start();
+      const now = ctx.currentTime, end = upTo || now + LEAD;
+      while (nextT < end) {
+        const len = 240 / bpm();
+        if (nextT + len > now) writeBar(nextT, len);
+        nextT += 240 / bpm();                    // the bar may have changed size, and tempo with it
+        advance();
+      }
+      queue.sort((a, b) => a.t - b.t);
+      let i = 0;
+      for (; i < queue.length && queue[i].t < end; i++) if (queue[i].t > now - 0.02) play(queue[i]);
+      queue.splice(0, i);
+    }
+
+    function bpm() { return kind === 'menu' ? MENU_BPM : BPM[size]; }
+
+    function advance() {
+      if (++bar < SEC[sec].ch.length) return;
+      bar = 0; notes = null;
+      if (sec === 'T') return;                   // round again until the road is clear
+      const F = kind === 'menu' ? MENU : TOWN;
+      sec = F[form];
+      if (++form >= F.length) { form = 0; cycle++; }
+    }
+
+    // ---- one bar of the band ----------------------------------------------------------
+
+    function writeBar(t0, len) {
+      const town = kind === 'town';
+      let grew = false;
+      if (town) {
+        if (want.tense && !tense) { tense = true; sec = 'T'; bar = 0; notes = null; }
+        else if (!want.tense && tense && bar % 2 === 0) { tense = false; sec = 'A2'; bar = 0; notes = null; form = 2; }
+        // The town only ever grows: new players come in on an even bar, with a flourish.
+        if (want.size > size && bar % 2 === 0) { size = want.size; grew = true; len = 240 / bpm(); }
+      }
+      const S = SEC[sec], c = CH[S.ch[bar]], after = CH[S.ch[(bar + 1) % S.ch.length]];
+      const L = town ? size : -1, last = bar === S.ch.length - 1;
+      const u = len / 16, sw = L >= 4 ? 0.12 : 0.22;
+      const at = (s) => t0 + (s + (s % 4 === 2 ? sw * 2 : s % 2 ? sw : 0)) * u;
+      const put = (k, s, m, v, d, side) => queue.push({ k, t: at(s) + rnd() * 0.007, m, v: v * (0.92 + rnd() * 0.16), d: (d || 0) * u, side, c: S.ch[bar] });
+      const beat = (k, pat, v) => { for (let i = 0; i < pat.length; i++) if (pat[i] !== '.') put(k, i * 16 / pat.length, 0, v * (pat[i] === 'X' ? 1 : pat[i] === 'x' ? 0.7 : 0.4)); };
+      if (bar % 2 === 0) arp = ARPS[L <= 0 ? Math.floor(rnd() * 2) : Math.floor(rnd() * ARPS.length)];
+
+      // Pad: under everything, thinner once the strings arrive.
+      c.v.forEach((m, i) => put('pad', 0, m, tense ? 0.9 : L >= 5 ? 0.6 : 0.85, 15, i % 2));
+
+      if (tense) return writeTense(c, L, put, beat, grew);
+
+      const tune = S.mel ? melody(S) : null;
+      const lead = !town ? 'box' : L === 0 ? 'kal' : L === 1 ? 'box' : sec === 'C' || (sec === 'A' && cycle % 2) ? 'cl' : 'wh';
+      if (tune) tune.forEach((n) => {
+        if (n.bar !== bar) return;
+        const m = lead === 'cl' ? n.m - 12 : n.m, d = Math.min(n.d, 14);
+        const v = (n.s % 8 === 0 ? 1 : 0.86);
+        put(lead, n.s, m, v, d * 0.94);
+        if (lead === 'wh' && n.d >= 4 && chance(0.22)) queue.push({ k: 'wh', t: at(n.s) - 0.07, m: step(m, -1), v: 0.45, d: 0.05, c: S.ch[bar] });
+        // Bigger towns double the tune: bells an octave up, then violins on the chorus.
+        if (L >= 4 && (sec === 'B' || (sec === 'A2' && L >= 5))) put('box', n.s, n.m + 12, 0.42, d);
+        if (L >= 6 && sec === 'B') put('str', n.s, n.m, 0.75, d, n.s % 4 ? 1 : 0);
+      });
+      else if (S.licks && bar % 2 === 1) lick(put, L);
+
+      // Thumb piano: the hamlet's own voice. Drops below the tune, climbs when there isn't one.
+      arp.forEach((x, i) => {
+        if (x < 0 || (L < 1 && i % 2 && chance(0.4))) return;
+        put(L >= 4 ? 'mar' : 'kal', i * 2, c.v[x] + (tune || L >= 4 ? 0 : 12), (i ? 0.42 : 0.6) * (L >= 1 ? 0.8 : 1), 0);
+      });
+
+      bassLine(c, after, L, put, last);
+
+      if (L === 1) beat('shk', 'x.o.x.o.x.o.x.o.', 0.7);
+      if (L >= 2) {
+        beat('shk', L >= 5 ? 'XoxoXoxoXoxoXoxo' : 'X.o.X.oxX.o.X.ox', 0.9);
+        // Island strum: down . down up . up down up
+        const pat = L === 2 ? [4, 6, 12, 14] : [0, 4, 6, 10, 12, 14];
+        pat.forEach((s) => {
+          const up = s % 4 === 2, vs = up ? c.v.slice(1).reverse() : c.v;
+          vs.forEach((m, i) => queue.push({ k: 'gtr', t: at(s) + i * 0.011 + rnd() * 0.004, m, v: (s % 8 === 4 ? 0.85 : up ? 0.5 : 0.65) * (0.9 + rnd() * 0.2), d: (up ? 1.6 : 2.4) * u, c: S.ch[bar] }));
+        });
+      }
+      if (L === 2) beat('rim', '....x.......x...', 0.9);
+      if (L >= 3) drums(L, last, beat);
+      if (L >= 4) {
+        [0, 6, 11].forEach((s, j) => { if (j !== 2 || bar % 2) c.v.forEach((m) => put('ep', s, m, j ? 0.6 : 0.75, j ? 3 : 5)); });
+        if (sec !== 'C') {
+          // Clarinet answers underneath, stepping to the nearest chord note.
+          [6, 12].forEach((s) => {
+            counter = c.v.concat(c.v.map((m) => m + 12)).filter((m) => m >= 60 && m <= 74 && m !== counter)
+              .sort((a, b) => Math.abs(a - counter) - Math.abs(b - counter))[0];
+            if (s === 6 || chance(0.6)) put('cl', s, counter, 0.5, s === 6 ? 5.5 : 3.5);
+          });
+        }
+      }
+      if (L >= 5 && !(L >= 6 && sec === 'B')) [c.v[1], c.v[2], c.v[3]].forEach((m, i) => put('str', 0, m + 12, i === 1 ? 0.45 : 0.6, 15.2, i % 2));
+      if (L >= 6 && (sec === 'A2' || sec === 'B' || sec === 'I')) {
+        (bar % 2 ? [6, 10, 12] : [6]).forEach((s) => c.v.forEach((m) => put('br', s, m, s === 12 ? 0.85 : 0.65, s === 12 ? 3 : 1.5)));
+      }
+      if (grew) flourish(put, L);
+    }
+
+    /** The section's melody as notes with real lengths (a note rings until the next one starts). */
+    function melody(S) {
+      if (notes) return notes;
+      notes = [];
+      S.mel.forEach((m, i) => { if (m) notes.push({ m, bar: i >> 3, s: (i & 7) * 2, i }); });
+      notes.forEach((n, k) => { n.d = ((k + 1 < notes.length ? notes[k + 1].i : S.mel.length) - n.i) * 2; });
+      return notes;
+    }
+
+    /** Between verses: a short made-up phrase, a different player each time. */
+    function lick(put, L) {
+      const r = LICKS[Math.floor(rnd() * LICKS.length)], k = L < 2 ? 'box' : ['box', 'wh', 'kal', 'cl'][Math.floor(rnd() * 4)];
+      let p = 1 + Math.floor(rnd() * 5);
+      r.forEach((s, i) => {
+        put(k, s * 2, PENTA[p] - (k === 'cl' ? 12 : 0), 0.75, ((i + 1 < r.length ? r[i + 1] : 8) - s) * 1.8);
+        p = Math.max(0, Math.min(PENTA.length - 1, p + (chance(0.5) ? 1 : -1) * (chance(0.25) ? 2 : 1)));
+      });
+    }
+
+    function bassLine(c, after, L, put, last) {
+      const five = c.b > 42 ? c.b - 5 : c.b + 7, lead = step(after.b, after.b > c.b ? -1 : 1);
+      if (L < 0) return put('bass', 0, c.b, 0.6, 13);
+      if (L === 0) { if (sec !== 'In') put('bass', 0, c.b, 0.5, 12); return; }
+      if (L < 3) { put('bass', 0, c.b, 0.85, 7); put('bass', 8, five, 0.65, 6); return; }
+      if (L < 5) {
+        put('bass', 0, c.b, 0.95, 5); put('bass', 6, c.b, 0.6, 1.7); put('bass', 8, five, 0.8, 5);
+        put('bass', 14, last ? lead : chance(0.5) ? lead : five, 0.6, 1.7);
+        return;
+      }
+      put('bass', 0, c.b, 1, 3.4); put('bass', 4, step(step(c.b, 1), 1), 0.75, 3.2);
+      put('bass', 8, five, 0.85, 3.2); put('bass', 12, lead, 0.75, 3);
+      if (L >= 6) { put('bass', 6, c.b + 12, 0.45, 1.2); put('bass', 14, lead, 0.4, 1.2); }
+    }
+
+    function drums(L, last, beat) {
+      if (last) { beat('kick', 'X.......X.......', 0.8); beat('snr', '....X.....xoxxXX', 0.75); beat('hat', 'x.x.x.x.........', 0.8); return; }
+      beat('kick', L >= 6 ? 'X...X...X...X..o' : bar % 2 ? 'X.....x.X.x.....' : 'X.......X.....o.', L === 3 ? 0.7 : 0.9);
+      beat('snr', L === 3 ? '....x.......x..o' : '....X..o....X...', 0.8);
+      beat('hat', L >= 6 ? 'o.X.o.X.o.X.o.Xo' : 'x.o.x.o.x.o.x.o.', 0.9);
+      if (L >= 5) beat('clap', '....x.......X...', 0.9);
+      if (bar === 0 && L >= 4) beat('cym', 'x...............', 0.6);
+    }
+
+    /** A warehouse is filling up: turn signal, pulse, no tune. */
+    function writeTense(c, L, put, beat, grew) {
+      for (let i = 0; i < 8; i++) {
+        put(i % 2 ? 'tock' : 'tick', i * 2, 0, i % 2 ? 0.65 : 0.9);
+        put('bass', i * 2, c.b, i % 4 ? 0.5 : 0.8, 1.4);
+        put('mar', i * 2, c.v[i % 2 ? 2 : i % 4 ? 1 : 3], i % 2 ? 0.55 : 0.75);
+      }
+      if (bar % 2) [[0, 3], [8, 2]].forEach(([s, i]) => put('cl', s, c.v[i], 0.6, 7));
+      if (L >= 3) { beat('kick', 'X..x....X..x....', 0.75); beat('shk', 'xoxoxoxoxoxoxoxo', 0.8); }
+      if (L >= 5) [c.v[2], c.v[3]].forEach((m, i) => put('str', 0, m + 12, 0.5, 15, i));
+      if (grew) flourish(put, L);
+    }
+
+    function flourish(put, L) {
+      [69, 74, 76, 78, 81, 86].forEach((m, i) => put('box', i, m + 12, 0.45 + i * 0.05, 8));
+      if (L >= 3) put('cym', 0, 0, 0.8);
+    }
+
+    return api;
+  }
+
+  BW.Music = { create, sizeOf, SIZES, INST };   // INST for the lab and harness/music-check.cjs
+})(globalThis.BW = globalThis.BW || {});
+
+
 /* ===== ui/audio.js ===== */
 /* Busy Byways — BW.Audio: pure WebAudio synthesis, no files. See DESIGN.md "BW.Audio".
    Every public method is guarded: if WebAudio is unavailable (or throws) the game plays silently.
@@ -9704,15 +10279,18 @@ kbd {
    Routing:  sim sounds -> simBus \
              ui/stingers -> uiBus  >-- master -- compressor -- destination
              ambient wash -------- /
+             music (ui/music.js) -- its own volume -- destination
    `simBus` and the ambient wash are ducked to silence within ~0.12 s whenever the simulation
    stops stepping (upgrade modal, pause, game over, menus, speed 0). That is what stops the
    city from sounding alive behind the weekly upgrade modal: the wash is a permanently running
    noise loop and long bells (served, spawns) are scheduled ahead of time, so gating new events
-   alone is not enough — the bus they share has to be pulled down too. */
+   alone is not enough — the bus they share has to be pulled down too.
+   Tonal sounds stay in D major, the key the music is in. */
 (function (BW) {
   'use strict';
 
   const MASTER = 0.35;
+  const MUSIC = 0.4;             // music at full volume; the band's own balance lives in music.js
   // Per-kind minimum spacing (ms) so a burst of events never turns into a buzz.
   const LIMIT = {
     place: 28, placeEnd: 70, erase: 40, denied: 150, spawnHouse: 120, spawnDest: 200, served: 62,
@@ -9752,11 +10330,16 @@ kbd {
     let pollTimer = 0;
     let live = true;             // cached: is the simulation actually stepping?
     let lastS = null;            // the state warnIds belong to; a new game invalidates them
+    let music = null;
+    let overT = 0;               // when the city closed: the menu tune waits for the closing chord
+    let tense = false;
 
     const audio = {
       volume: 1,                 // master volume 0..1 (Settings slider); 0 = silent
+      musicVolume: 1,            // the Music slider, on top of the master
       muted: false,              // derived: volume === 0 (synthesis is skipped entirely)
-      unlock, setVolume, onEvent, play,
+      unlock, setVolume, setMusicVolume, onEvent, play,
+      get music() { return music; },
       destroy,
     };
 
@@ -9781,13 +10364,24 @@ kbd {
         noiseBuf = ctx.createBuffer(1, n, ctx.sampleRate);
         const d = noiseBuf.getChannelData(0);
         for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1;
+        if (BW.Music) {
+          music = BW.Music.create(ctx, ctx.destination);
+          music.setVolume(MUSIC * audio.volume * audio.musicVolume);
+        }
+        // Hidden pages get their timers throttled: stop the clock instead of letting sound run dry.
+        document.addEventListener('visibilitychange', onVisibility);
         return true;
       } catch (e) { failed = true; ctx = null; return false; }
+    }
+
+    function onVisibility() {
+      if (ctx) (document.hidden ? ctx.suspend() : ctx.resume()).catch(() => {});
     }
 
     function unlock() {
       try {
         if (!ensure()) return;
+        if (document.hidden) return;
         if (ctx.state === 'suspended') ctx.resume().catch(() => {});
         startAmbient();
         startPoll();
@@ -9800,7 +10394,33 @@ kbd {
       audio.muted = v === 0;
       try {
         if (master) master.gain.setTargetAtTime(MASTER * v, ctx.currentTime, 0.03);
+        if (music) music.setVolume(MUSIC * v * audio.musicVolume);
       } catch (e) { /* silent */ }
+    }
+
+    function setMusicVolume(v) {
+      audio.musicVolume = Math.max(0, Math.min(1, +v || 0));
+      setVolume(audio.volume);
+    }
+
+    /** What the band should be playing right now, read from the game (see ui/music.js). */
+    function tuneMusic() {
+      const G = BW.Game;
+      if (!music || !G) return;
+      const s = G.s, over = G.phase === 'gameover' || G.phase === 'viewcity';
+      if (!over) overT = 0; else if (!overT) overT = now();
+      if (!s || !G.isPlayerGame || over) {
+        tense = false;
+        music.set({ id: 'menu', song: over && now() - overT < 3200 ? null : 'menu' });
+      } else {
+        // Trouble = the fullest fail ring. Starts early enough to help, ends once it has drained.
+        let f = 0;
+        for (let k = 0; k < s.buildings.length; k++) { const b = s.buildings[k]; if (b && b.kind === 'dest' && b.failT > f) f = b.failT; }
+        tense = f > (tense ? 0.05 : 0.25);
+        const away = G.phase === 'paused' && !document.hasFocus();   // auto-paused: they left the window
+        music.set({ id: s, song: away ? null : 'town', size: music.sizeOf(s.buildings.length), tense, muffle: !simLive() && !(G.screens && G.screens.current === 'settings') });
+      }
+      music.tick();
     }
 
     function ready() {
@@ -9864,6 +10484,7 @@ kbd {
       if (pollTimer) return;
       pollTimer = setInterval(() => {
         try { refreshLive(); tuneAmbient(); } catch (e) { /* silent */ }
+        try { tuneMusic(); } catch (e) { /* silent */ }
       }, 100);
     }
 
@@ -10016,7 +10637,7 @@ kbd {
       spawnDest(ev, s) {
         const c = ev && s && s.buildings[ev.id] ? s.buildings[ev.id].color : 0;
         const p = panOf(ev, s);
-        const base = 330 * st(PENTA[c % PENTA.length]);
+        const base = 293.66 * st(PENTA[c % PENTA.length]);
         thud(110, 0.2, 0.16);
         bell(base, 0.12, 0.42, 0.06, p);
         bell(base * st(7), 0.1, 0.5, 0.17, p);
@@ -10058,15 +10679,15 @@ kbd {
       upgradeChosen() {
         noise({ freq: 400, sweepTo: 4200, sweepDur: 0.24, type: 'bandpass', q: 1.1, gain: 0.07, dur: 0.3, attack: 0.05 });
         tone({ freq: 220, sweepTo: 880, sweepDur: 0.24, gain: 0.09, dur: 0.3, type: 'triangle', attack: 0.02, filter: { freq: 2200 } });
-        [0, 7, 12].forEach((semi, k) => bell(523.25 * st(semi), 0.075 - k * 0.012, 0.6, 0.2 + k * 0.045));
+        [0, 7, 12].forEach((semi, k) => bell(587.33 * st(semi), 0.075 - k * 0.012, 0.6, 0.2 + k * 0.045));
       },
       // Gentle descending resolve, landing on a warm major third.
       gameOver() {
         [12, 9, 5, 0].forEach((semi, k) => tone({
-          freq: 261.6 * st(semi), gain: 0.13, dur: 1.2, delay: k * 0.24, type: 'triangle', attack: 0.05, filter: { freq: 1100 },
+          freq: 293.66 * st(semi), gain: 0.13, dur: 1.2, delay: k * 0.24, type: 'triangle', attack: 0.05, filter: { freq: 1100 },
         }));
         [0, 4, 7].forEach((semi) => tone({
-          freq: 130.8 * st(semi), gain: 0.07, dur: 1.7, delay: 0.82, type: 'sine', attack: 0.12,
+          freq: 146.83 * st(semi), gain: 0.07, dur: 1.7, delay: 0.82, type: 'sine', attack: 0.12,
         }));
       },
       featurePlaced() {
@@ -10082,8 +10703,8 @@ kbd {
       },
       // A short sparkling arpeggio for a brand-new colour joining the city.
       newColor() {
-        [0, 4, 7, 12, 16].forEach((semi, k) => bell(523.25 * st(semi), 0.075 - k * 0.008, 0.42 - k * 0.04, k * 0.055));
-        tone({ freq: 2093, gain: 0.02, dur: 0.5, delay: 0.26, type: 'sine', attack: 0.03 });
+        [0, 4, 7, 12, 16].forEach((semi, k) => bell(587.33 * st(semi), 0.075 - k * 0.008, 0.42 - k * 0.04, k * 0.055));
+        tone({ freq: 2349.3, gain: 0.02, dur: 0.5, delay: 0.26, type: 'sine', attack: 0.03 });
       },
       // A small rising ding as a house levels up.
       houseGrow(ev, s) {
@@ -10214,10 +10835,11 @@ kbd {
         if (strokeTimer) clearTimeout(strokeTimer);
         if (pollTimer) clearInterval(pollTimer);
         if (ambient) ambient.src.stop();
+        document.removeEventListener('visibilitychange', onVisibility);
         if (ctx) ctx.close();
       } catch (e) { /* silent */ }
       warnTimer = 0; strokeTimer = 0; pollTimer = 0; warnIds.clear(); lastS = null;
-      ctx = null; ambient = null; simBus = null; uiBus = null; outBus = null; master = null;
+      ctx = null; music = null; ambient = null; simBus = null; uiBus = null; outBus = null; master = null;
     }
 
     return audio;
@@ -11792,10 +12414,10 @@ kbd {
 
       settings(data) {
         const from = data.from || (game.phase === 'paused' ? 'pause' : 'title');
-        const vol = Math.round((game.audio ? game.audio.volume : 1) * 100);
+        const volRow = (name, v) => '<label class="switch-row vol-row"><span>' + name + '</span><input type="range" class="vol" min="0" max="100" step="1" value="' + Math.round(v * 100) + '" aria-label="' + name + '"><output class="vol-val">' + Math.round(v * 100) + '</output></label>';
         const scr = panel('settings', 'settings-panel',
           '<h2>Settings</h2>' +
-          '<label class="switch-row vol-row"><span>Volume</span><input type="range" class="vol" min="0" max="100" step="1" value="' + vol + '" aria-label="Volume"><output class="vol-val">' + vol + '</output></label>' +
+          volRow('Volume', game.audio ? game.audio.volume : 1) + volRow('Music', game.audio ? game.audio.musicVolume : 1) +
           '<div class="howto"><h3>How to play</h3><ul>' +
             '<li>' + svg('road') + '<span>Drag to draw roads — they join up on their own.</span></li>' +
             '<li>' + svg('erase') + '<span>Right-drag (or E) to erase and get the tiles back.</span></li>' +
@@ -11803,18 +12425,18 @@ kbd {
             '<li>' + svg('warn') + '<span>Keep destinations from filling up with pins.</span></li>' +
           '</ul></div>' +
           '<div class="row"><button type="button" class="btn primary" data-act="back">' + svg('back') + 'Back</button></div>');
-        const slider = scr.querySelector('.vol');
-        const volVal = scr.querySelector('.vol-val');
-        const paint = () => slider.style.setProperty('--p', slider.value + '%');
-        paint();
-        slider.addEventListener('input', () => {
-          game.setVolume(+slider.value);
-          volVal.textContent = slider.value;
+        scr.querySelectorAll('.vol').forEach((slider, i) => {
+          const paint = () => slider.style.setProperty('--p', slider.value + '%');
           paint();
+          slider.addEventListener('input', () => {
+            if (i) game.setMusicVolume(+slider.value); else game.setVolume(+slider.value);
+            slider.nextElementSibling.textContent = slider.value;
+            paint();
+          });
+          // Clicking a slider is the first gesture on a fresh title screen: start audio so the
+          // new level is audible right away.
+          slider.addEventListener('pointerdown', () => { if (game.audio && game.audio.unlock) game.audio.unlock(); });
         });
-        // Clicking the slider is the first gesture on a fresh title screen: start audio so the
-        // new level is audible right away.
-        slider.addEventListener('pointerdown', () => { if (game.audio && game.audio.unlock) game.audio.unlock(); });
         const back = () => {
           if (from === 'game') game.resume();
           else if (from === 'pause') show('pause');
@@ -13285,6 +13907,7 @@ kbd {
       Game.audio = BW.Audio.create();
       // Master volume 0..100. Saves from before the slider only had `muted`: true migrates to 0.
       Game.audio.setVolume(store.get('volume', store.get('muted', false) ? 0 : 100) / 100);
+      Game.audio.setMusicVolume(store.get('music', 70) / 100);
       Game.hud = BW.HUD.create(hudRoot, Game);
       Game.screens = BW.Screens.create(screensRoot, Game);
       Game.input = BW.Input.attach(canvas, Game);
@@ -13305,6 +13928,9 @@ kbd {
       Game.phase = 'title';
       Game.screens.show('title');
       requestAnimationFrame(Game.frame);
+      // Menu music: at once where the page may play sound (the launcher), else on the first input.
+      Game.audio.unlock();
+      ['pointerdown', 'keydown'].forEach((t) => window.addEventListener(t, Game.audio.unlock, true));
     },
 
     onResize() {
@@ -13540,6 +14166,8 @@ kbd {
     toggleSpeedPause() { if (!Game.vs) Game.setSpeed(Game.speed === 0 ? Game.prevSpeed || 1 : 0); },
 
     setVolume(pct) { Game.audio.setVolume(pct / 100); store.set('volume', Math.round(Game.audio.volume * 100)); },
+
+    setMusicVolume(pct) { Game.audio.setMusicVolume(pct / 100); store.set('music', Math.round(Game.audio.musicVolume * 100)); },
 
     chooseUpgrade(i) {
       const s = Game.s;

@@ -53,20 +53,13 @@
     setPref('console'); go(); return;
   }
 
-  /* ── DOM-dependent bits: diagnostics, the manual link, the gamepad offer ─── */
+  /* ── DOM-dependent bits: diagnostics, the gamepad offer ─── */
   function onReady(fn) {
     if (document.body) fn();
     else document.addEventListener('DOMContentLoaded', fn);
   }
 
   var CSS = [
-    '#pa-console-pill{position:fixed;right:16px;bottom:16px;z-index:2147483000;',
-    'display:inline-flex;align-items:center;gap:8px;padding:9px 15px;border-radius:999px;',
-    'font:600 13px/1 system-ui,"Segoe UI",Arial,sans-serif;color:#dffbe9;text-decoration:none;',
-    'background:rgba(16,32,24,.86);border:1px solid rgba(110,231,183,.45);',
-    'box-shadow:0 6px 22px rgba(0,0,0,.45);backdrop-filter:blur(6px);cursor:pointer;}',
-    '#pa-console-pill:hover{background:rgba(22,52,38,.95);border-color:rgba(110,231,183,.8);}',
-
     '#pa-console-ask{position:fixed;inset:0;z-index:2147483600;display:flex;',
     'align-items:center;justify-content:center;background:rgba(3,8,6,.82);',
     'font:400 16px/1.5 system-ui,"Segoe UI",Arial,sans-serif;}',
@@ -120,18 +113,6 @@
         d.textContent = d.textContent.replace(/\ngamepads: .*/, '\ngamepads: ' + (list.length ? list.join(' | ') : 'none yet — press a button'));
       } catch (e) {}
     }, 1000);
-  }
-
-  /* ── Always-available manual link ────────────────────────────────────────── */
-  function pill() {
-    styles();
-    if (document.getElementById('pa-console-pill')) return;
-    var a = document.createElement('a');
-    a.id = 'pa-console-pill';
-    a.href = CONSOLE_PATH;
-    a.className = 'pad-skip';
-    a.innerHTML = '<span>🎮</span><span>Console Edition</span>';
-    document.body.appendChild(a);
   }
 
   /* ── Gamepad offer ───────────────────────────────────────────────────────── */
@@ -221,7 +202,6 @@
 
   onReady(function () {
     if (flag('ua')) uaReadout();
-    pill();
     if (!optedOut) watchForPad();
   });
 })();

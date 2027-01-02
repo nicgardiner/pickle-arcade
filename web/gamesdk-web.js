@@ -37,7 +37,9 @@
   // fullscreen on the player's first click/tap/key. Bubble phase on window, so
   // the game's own handlers (pointer lock etc.) run first. Only when launched
   // from the launcher (?gameId=), and only once: Esc out and it stays out.
-  if (gameId && document.documentElement.requestFullscreen) {
+  // Not inside the Console Edition's game frame (console-bridge.js): the shell
+  // owns the screen there.
+  if (gameId && !window.__pickleConsole && document.documentElement.requestFullscreen) {
     const goFull = () => {
       if (document.fullscreenElement) return done();
       document.documentElement.requestFullscreen().then(done, () => {});
@@ -48,6 +50,13 @@
     };
     window.addEventListener('pointerdown', goFull);
     window.addEventListener('keydown', goFull);
+  }
+
+  // ── Audio buffer, like the app (installPickleFreeze in preload.js): a game that asks for no latencyHint gets 20 ms,
+  // not 10, so a busy PC doesn't crackle.
+  for (const k of ['AudioContext', 'webkitAudioContext']) {
+    const AC = window[k];
+    if (typeof AC === 'function') window[k] = class extends AC { constructor(o, ...a) { super({ latencyHint: 'playback', ...o }, ...a); } };
   }
 
   const STATS_KEY = 'gl_' + gameId + '_stats';

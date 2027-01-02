@@ -307,6 +307,22 @@ window.addEventListener('keydown',e=>{
   if(e.key==='Escape'||e.key==='Esc'||e.key==='p'||e.key==='P'){ post('round',{type:'togglePause'}); }
 });`);
 
+// ---- audio stutter (2026-12-23; carry these four into your source): a busy PC cut holes in the music
+// one AudioContext for effects and music, with the bigger buffer: the launcher can't set it for a game inside an iframe
+rep(`      ctx=new (window.AudioContext||window.webkitAudioContext)();
+      comp=`, `      ctx=window.__pippinAC=window.__pippinAC||new (window.AudioContext||window.webkitAudioContext)({latencyHint:'playback'});
+      comp=`);
+rep(`    this.ctx=new (window.AudioContext||window.webkitAudioContext)();`,
+`    this.ctx=window.__pippinAC=window.__pippinAC||new (window.AudioContext||window.webkitAudioContext)({latencyHint:'playback'});`);
+// music written 1.2 s ahead (was 0.12), so a hitch can't cut a hole in it. Mute and close work on its master gain, so they stay instant
+rep(`    while(this._nextTime < this.ctx.currentTime+0.12){
+      this._scheduleStep(this._step,this._nextTime);`, `    while(this._nextTime < this.ctx.currentTime+1.2){
+      if(this._nextTime >= this.ctx.currentTime) this._scheduleStep(this._step,this._nextTime);   // after a longer stall: skip the missed steps, stay in step`);
+// closing cuts the notes already written: the shared context can be woken again by an effect
+rep(`    try{ music.setVolume(0); }catch(e){}
+`, `    try{ music.setVolume(0); music.master.disconnect(); }catch(e){}
+`);
+
 if (!h.trimEnd().endsWith('</html>') || h.split('</html>').length !== 3) throw new Error('bad tail');   // the round template carries its own </html>
 fs.writeFileSync(out, h);
 console.log('ok', h.length);

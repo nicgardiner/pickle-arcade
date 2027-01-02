@@ -1,7 +1,8 @@
 /* ──────────────────────────────────────────────────────────────────────────
- * console-pad.js — shared Gamepad helper for the Pickle Arcade CONSOLE build.
+ * console-pad.js — Gamepad helper for the Pickle Arcade CONSOLE shell.
  *
- * Loaded into the arcade shell AND every game (right after console-sdk.js).
+ * Loaded by the shell only (web/console/index.html). Games bring their own pad
+ * code; console-bridge.js reads this file's Pad.rightStickRemap() for them.
  * Wraps the standard W3C Gamepad API ("standard" mapping — Xbox controllers
  * in Edge/Chrome report this) and provides:
  *
@@ -228,6 +229,9 @@
         }
       } catch (e) {}
     },
+    // [rx, ry] axis indices when the right stick turned out NOT to be on the
+    // standard 2/3, else null. console-bridge.js remaps game frames' pads by it.
+    rightStickRemap() { return rsLocked && (rsIdx[0] !== 2 || rsIdx[1] !== 3) ? rsIdx.slice() : null; },
     // Raw state, for the ?pad=1 overlay and for diagnosing a controller that
     // reports something other than the standard layout.
     debug() {
@@ -298,7 +302,6 @@
     if (!el || el.classList.contains('pad-skip') || el.disabled) return false;
     const r = el.getBoundingClientRect();
     if (r.width < 2 || r.height < 2) return false;
-    if (r.bottom < 0 || r.top > innerHeight || r.right < 0 || r.left > innerWidth) return false;
     const st = getComputedStyle(el);
     if (st.visibility === 'hidden' || st.display === 'none' || parseFloat(st.opacity) === 0 || st.pointerEvents === 'none') return false;
     // any hidden ancestor?
@@ -308,16 +311,28 @@
       if (ps.visibility === 'hidden' || ps.display === 'none' || parseFloat(ps.opacity) === 0) return false;
       p = p.parentElement;
     }
-    // topmost check at center — element inside a covered/backgrounded layer loses
-    const cx = Math.max(1, Math.min(innerWidth - 1, r.left + r.width / 2));
-    const cy = Math.max(1, Math.min(innerHeight - 1, r.top + r.height / 2));
-    const top = document.elementFromPoint(cx, cy);
-    if (top && (top === el || el.contains(top) || top.contains(el))) return true;
-    return false;
+    return true;
+  }
+
+  // Off-screen elements count (the page scrolls to them), so "is it behind a
+  // modal?" is answered by layers instead of hit-testing: an open element
+  // marked [data-pad-layer] confines navigation to itself (highest z wins).
+  function layerRoot() {
+    let best = null, bestZ = -Infinity;
+    const layers = document.querySelectorAll('[data-pad-layer]');
+    for (let i = 0; i < layers.length; i++) {
+      const el = layers[i];
+      if (el.hidden) continue;
+      const st = getComputedStyle(el);
+      if (st.display === 'none' || st.visibility === 'hidden') continue;
+      const z = parseInt(st.zIndex, 10) || 0;
+      if (z >= bestZ) { bestZ = z; best = el; }
+    }
+    return best || document;
   }
 
   function candidates() {
-    const els = Array.prototype.slice.call(document.querySelectorAll(selector));
+    const els = Array.prototype.slice.call(layerRoot().querySelectorAll(selector));
     return els.filter(visible);
   }
 
@@ -360,6 +375,22 @@
       if (score < bestScore) { bestScore = score; best = el; }
     }
     if (best) setFocus(best);
+    else if (dir === 'up' || dir === 'down') scrollBy(current, dir === 'down' ? 0.45 : -0.45);
+  }
+
+  // Nothing further that way: scroll the content instead (a sheet's
+  // achievements list has no buttons to step onto).
+  function scroller(from) {
+    for (let p = from && from.parentElement; p && p !== document.body; p = p.parentElement) {
+      const oy = getComputedStyle(p).overflowY;
+      if ((oy === 'auto' || oy === 'scroll') && p.scrollHeight > p.clientHeight + 1) return p;
+    }
+    return null;
+  }
+  function scrollBy(from, pages) {
+    const box = scroller(from);
+    if (box) box.scrollBy({ top: box.clientHeight * pages, behavior: 'smooth' });
+    else window.scrollBy({ top: innerHeight * pages, behavior: 'smooth' });
   }
 
   function activate(el) {
@@ -384,7 +415,7 @@
       // blur a focused text field first so B = "done typing"
       const ae = document.activeElement;
       if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA')) { ae.blur(); return; }
-      const backs = Array.prototype.slice.call(document.querySelectorAll('[data-pad-back]')).filter(visible);
+      const backs = Array.prototype.slice.call(layerRoot().querySelectorAll('[data-pad-back]')).filter(visible);
       if (backs.length) activate(backs[backs.length - 1]);
       else if (onBackFn) { try { onBackFn(); } catch (e) {} }
     }
@@ -438,6 +469,13 @@
     get active() { return navOn && !navPaused; },
     refresh() { ensureFocus(); },
     focus(el) { setFocus(el); },
+    // Analog scroll (right stick): px this frame, inside the focused element's
+    // scroll box or the page.
+    scroll(px) {
+      if (!navOn || navPaused || !px) return;
+      const box = scroller(current);
+      if (box) box.scrollTop += px; else window.scrollBy(0, px);
+    },
     get current() { return current; },
     // Manual drivers — used by the shell's keyboard fallback (arrows/Enter/Esc)
     move(dir) { if (navOn && !navPaused) move(dir); },
@@ -477,51 +515,4 @@
     })();
   }
 
-  /* ── Hold ☰ to exit — the same escape hatch in EVERY game ─────────────────
-     Games each have their own Exit in their pause menu, but they are all
-     different shapes, and a player who has wandered into an odd corner of one
-     shouldn't have to hunt for it. Holding Menu for a beat always leaves, from
-     any screen, in any game. A tap is untouched and still reaches the game as
-     its own pause — this only fires on a long hold.
-
-     Game pages only (console-sdk.js sets __pickleConsole; the arcade shell runs
-     its own copy of this watcher). window.close() is the shared exit contract —
-     console-sdk reroutes it up to the shell. */
-  if (window.__pickleConsole) {
-    const HOLD_MS = 1100, SHOW_MS = 260;
-    let holdFrom = 0, box = null, fill = null;
-    function holdUI(p) {
-      if (p < 0) { if (box) box.style.display = 'none'; return; }
-      if (!box) {
-        box = document.createElement('div');
-        box.style.cssText = 'position:fixed;left:50%;bottom:8vh;transform:translateX(-50%);' +
-          'z-index:2147483000;pointer-events:none;background:rgba(20,20,38,.94);' +
-          'border:2px solid #6c63ff;border-radius:16px;padding:15px 26px;min-width:300px;text-align:center;' +
-          'font:700 15px/1.4 "Segoe UI",system-ui,sans-serif;color:#e9e9f6;box-shadow:0 10px 40px rgba(0,0,0,.6);';
-        box.innerHTML = '<div style="margin-bottom:10px;white-space:nowrap">Keep holding <b style="font-size:1.15em">☰</b> to exit</div>' +
-          '<div style="height:8px;border-radius:6px;background:rgba(255,255,255,.14);overflow:hidden">' +
-          '<div style="height:100%;width:0%;border-radius:6px;background:#6c63ff"></div></div>' +
-          '<div style="margin-top:9px;font:400 11px/1.4 \'Segoe UI\',system-ui,sans-serif;color:#9a9ab8;letter-spacing:.04em">Returning to the arcade</div>';
-        (document.body || document.documentElement).appendChild(box);
-        fill = box.querySelector('div > div');
-      }
-      box.style.display = 'block';
-      fill.style.width = Math.round(Math.min(1, p) * 100) + '%';
-    }
-    (function holdWatch() {
-      requestAnimationFrame(holdWatch);
-      if (!connected || !held.menu) { if (holdFrom) { holdFrom = 0; holdUI(-1); } return; }
-      if (holdFrom < 0) return;          // already fired for this hold — wait for the release
-      const now = performance.now();
-      if (!holdFrom) { holdFrom = now; return; }
-      const t = now - holdFrom;
-      if (t >= HOLD_MS) {
-        holdFrom = -1; holdUI(-1);
-        try { window.Pad.rumble(220, 0.5, 0.3); } catch (e) {}
-        try { window.close(); } catch (e) {}
-      } else if (t >= SHOW_MS) {
-        holdUI((t - SHOW_MS) / (HOLD_MS - SHOW_MS));
-      }
-    })();
-  }
 })();

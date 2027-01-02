@@ -55,6 +55,77 @@ canvas{display:block}
 </style>
 </head>
 <body>
+<!-- SPLASH (generated: _dev/splash) -->
+<style>
+#splash { --s: clamp(7px, min(1vw, 1.7778vh), 40px); position: fixed; inset: 0; z-index: 2147483000; overflow: hidden; cursor: none; display: grid; place-items: center; transform: none; font: 400 var(--s)/1 system-ui, sans-serif; background: radial-gradient(circle at 50% 50%, #2b2510, #050400 80%); }
+#splash * { box-sizing: border-box; margin: 0; padding: 0; }
+#splash .sp-box { position: relative; font-size: calc(var(--s) * 1.5); }
+#splash .sp-box * { position: absolute; display: block; max-width: none; max-height: none; min-width: 0; overflow: visible; }
+#splash .sp-by { position: absolute; left: 0; right: 0; top: 66%; text-align: center; white-space: nowrap; font: 600 max(16px, calc(var(--s) * 1.35))/1.2 system-ui, sans-serif; }
+#splash.go { animation: sp-out .22s ease-in both; }
+@keyframes sp-out { to { opacity: 0; } }
+@keyframes sp-spin { to { transform: rotate(1turn); } }
+@keyframes sp-bob { 0%, 100% { transform: translateY(.3em); } 50% { transform: translateY(-.3em); } }
+@keyframes sp-blink { 50% { opacity: .15; } }
+#splash .sp-co,#splash .sp-tu{animation:spk-tu 1.9s linear infinite}
+@keyframes spk-tu{0%,9%,13%,55%,60%,70%,100%{opacity:1}11%{opacity:.45}57%{opacity:.6}64%{opacity:.3}}
+#splash .sp-by { font-family:'Courier New',monospace;font-weight:700;letter-spacing:.14em;color:#e6d27a }
+</style>
+<div id="splash" data-min="1000" data-out="230" role="status" aria-label="Loading"><div class="sp-box" style="width:12em;height:6.5em"><svg class="sp-co" viewBox="0 0 120 55" style="left:0em;top:1em;width:12em;height:5.5em;"><path d="M28 0H92L120 55H0Z" fill="url(#spg)" /><defs><linearGradient id="spg" x2="0" y2="1"><stop stop-color="#ffe98a" stop-opacity=".55"/><stop offset="1" stop-color="#ffe98a" stop-opacity="0"/></linearGradient></defs></svg><svg  viewBox="0 0 72 12" style="left:2.4em;top:0em;width:7.2em;height:1.2em;"><rect x="0" y="0" width="72" height="12" fill="#5a5232" rx="2"/></svg><svg class="sp-tu" viewBox="0 0 72 12" style="left:2.4em;top:0em;width:7.2em;height:1.2em;"><rect x="4" y="2.6" width="64" height="2.6" fill="#fffbe0" rx="1.3"/><rect x="4" y="7" width="64" height="2.6" fill="#fffbe0" rx="1.3"/></svg></div><p class="sp-by">Developed by Electricman</p></div>
+<script>
+// Loading screen core (same in every game; source: _dev/splash/core.js). The markup above is on screen from the first
+// paint and lifts by itself once the page has loaded and drawn a few frames (data-on="selector": also wait for that element;
+// data-manual: the game calls SPLASH.done()). CSS animations named sp-load* are progress: done() runs them quickly to their
+// end, adds .go (the fade), then removes everything after data-out ms. Any key, click or pad button skips the data-min
+// wait. While it is up no key, click or pad button reaches the game.
+window.SPLASH = (() => {
+  const el = document.getElementById('splash'), RUN = 200, eat = ['keydown', 'keyup', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend', 'wheel'];
+  let t0 = performance.now(), ready = false, skipped = false, going = false, loaded = false, n = 0, held = false, modal = null;
+  // Outside <body> (some games move everything in it into a scaled stage) and in the top layer (nothing draws above it).
+  const raise = () => { if (!el.showPopover) return; el.popover = 'manual'; if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); };
+  el.style.cssText += ';width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;padding:0';
+  document.documentElement.append(el);
+  raise();
+  requestAnimationFrame(() => { t0 = performance.now(); });
+  const pads = navigator.getGamepads ? navigator.getGamepads.bind(navigator) : () => [], pressed = () => [...pads()].some((p) => p && p.buttons.some((b) => b.pressed));
+  navigator.getGamepads = () => (SP.up || (held && (held = pressed())) ? [] : pads());   // a button held through the lift counts once let go
+  const hush = (e) => { e.stopImmediatePropagation(); if (e.type === 'keydown' || e.type === 'pointerdown') SP.skip(); };
+  const end = () => { if (!SP.up) return; held = pressed(); SP.up = false; for (const t of eat) removeEventListener(t, hush, true); el.remove(); };
+  const go = () => {
+    if (going || !ready) return;
+    const wait = skipped ? 0 : t0 + +el.dataset.min - performance.now();
+    if (wait > 0) return void setTimeout(go, wait);
+    going = true;
+    let run = 0;
+    for (const a of el.getAnimations({ subtree: true })) {
+      const left = /^sp-load/.test(a.animationName) ? a.effect.getComputedTiming().endTime - a.currentTime : 0;
+      if (left > RUN) { a.updatePlaybackRate(left / RUN); run = RUN; }
+    }
+    setTimeout(() => {
+      el.classList.add('go');
+      setTimeout(end, +el.dataset.out);
+    }, run);
+  };
+  const SP = { up: true, skip() { skipped = true; go(); }, done() { if (ready) return; ready = true; go(); }, end };
+  for (const t of eat) addEventListener(t, hush, { capture: true, passive: false });
+  if ('manual' in el.dataset) addEventListener('error', () => { if (!ready) end(); });   // a game that failed to start can't call done()
+  addEventListener('load', () => { loaded = true; });
+  addEventListener('DOMContentLoaded', () => setTimeout(() => { loaded = true; }, 2500));   // offline, a web font can hold 'load' back
+  requestAnimationFrame(function tick() {
+    if (!SP.up) return;
+    requestAnimationFrame(tick);
+    const m = document.querySelector('dialog:modal');   // a <dialog> the game opened meanwhile went on top: go back over it
+    if (m && m !== modal) { modal = m; raise(); }
+    if (!skipped && pressed()) SP.skip();
+    if ('manual' in el.dataset || !loaded) return;
+    if (el.dataset.on && performance.now() - t0 < 15000 && !document.querySelector(el.dataset.on)) return;
+    if (++n > 4) SP.done();
+  });
+  return SP;
+})();
+</script>
+<script>for (let i = 0; i < 4; i++) document.write('<scr' + 'ipt src="data:text/javascript,' + i + '"></scr' + 'ipt>');</script>
+<!-- /SPLASH -->
 <div id="ui">
   <span>LEVEL <span id="lvl">1</span>/50</span>
   <span>|</span>
@@ -639,7 +710,7 @@ requestAnimationFrame(gameLoop);
   // While open, Settings owns the keyboard: nothing reaches the game's movement/pause
   // handlers (they're on window, bubble phase). Esc backs out; arrows still move the slider.
   document.addEventListener('keydown',function(e){
-    if(sov.style.display==='none')return;
+    if(sov.style.display!=='flex')return;   // closed ('' before first open, 'none' after) — was swallowing every key until Settings had been opened once
     e.stopPropagation();
     if(e.key==='Escape'){e.preventDefault();window.closeSettings();}
   },true);
@@ -692,5 +763,139 @@ requestAnimationFrame(gameLoop);
   else init();
 })();
 </script>
+<!-- PICKLE GAMEPAD START (Console Edition 2026-12-18). Self-contained controller support: talks to the game only
+     through synthetic key events, button clicks and the DOM. After a fresh drop of this game, paste this whole
+     block back in just before </body>. Notes: _dev/console-2026-12-18/thirdparty-3d/REPORT.txt -->
+<style>
+html:not(.gp-has) .gp-only{display:none!important}
+html:not(.gp-pad) .gp-focus{outline:none!important}
+.gp-focus{outline:2px solid currentColor!important;outline-offset:4px;opacity:1!important}
+#gp-ctl{display:flex;gap:calc(8px*var(--s))}
+#gp-ctl button{margin-top:0;color:#a09040;border:1px solid rgba(200,181,96,.4);font-size:calc(11px*var(--s));padding:calc(6px*var(--s)) calc(14px*var(--s))}
+#gp-ctl button.on{color:#0a0800;background:#c8b560;border-color:#c8b560;outline-color:#c8b560!important}
+</style>
+<script>
+(function(){
+'use strict';
+var html=document.documentElement,GP={has:false,active:false},$=function(id){return document.getElementById(id);};
+
+/* ── game config: Backrooms (top-down; no camera, so the right stick is unused) ── */
+var tp=null,kbHTML='',padHTML='',ctlMode='pad',ctlRow=null;
+var CFG={
+  layer:function(){var ids=['gl-exit-confirm','gl-settings','gl-pause-overlay','overlay'];for(var i=0;i<ids.length;i++){var e=$(ids[i]);if(shown(e))return e;}return null;},
+  primary:function(L){return L.id==='gl-exit-confirm'?$('gl-exit-no'):null;},
+  play:function(c){
+    var m=Math.hypot(c.lx,c.ly),nx=m>0.25?c.lx/m:0,ny=m>0.25?c.ly/m:0;
+    hold('ArrowUp','ArrowUp',c.hd(12)||ny<-0.38);hold('ArrowDown','ArrowDown',c.hd(13)||ny>0.38);
+    hold('ArrowLeft','ArrowLeft',c.hd(14)||nx<-0.38);hold('ArrowRight','ArrowRight',c.hd(15)||nx>0.38);
+    hold('Shift','ShiftLeft',c.hd(1)||c.hd(6));          // hold B or LT = sneak
+    if(c.dn(0))tap('e','KeyE');                          // A = enter / leave a locker
+    if(c.dn(9))tap('Escape','Escape');                   // Menu = pause
+  },
+  swaps:[['#gl-pause-overlay .glp-sub',[['ESC or P to resume &nbsp;·&nbsp; or click anywhere','☰ or B to resume']]]],
+  onHas:function(){ctlMode='pad';renderCtl();}
+};
+// Controls list = the keys paragraph on the title card; the Keyboard & mouse | Controller toggle sits at its bottom.
+(function(){
+  var ov=$('overlay');if(!ov)return;
+  tp=Array.prototype.filter.call(ov.querySelectorAll('p'),function(p){return /WASD/.test(p.innerHTML);})[0]||null;if(!tp)return;
+  kbHTML=tp.innerHTML;
+  padHTML=kbHTML.replace('WASD / Arrows','Left stick / D-pad').replace('<b>Shift</b> — Sneak','<b>Hold B / LT</b> — Sneak').replace('<b>E again</b>','<b>A again</b>').replace('<b>E</b>','<b>A</b>');
+  ctlRow=document.createElement('div');ctlRow.id='gp-ctl';ctlRow.className='gp-only';
+  ctlRow.innerHTML='<button data-ctl="kb">KEYBOARD &amp; MOUSE</button><button data-ctl="pad">CONTROLLER</button>';
+  ov.appendChild(ctlRow);
+  ctlRow.addEventListener('click',function(e){var b=e.target.closest('[data-ctl]');if(b){ctlMode=b.getAttribute('data-ctl');renderCtl();}});
+})();
+function renderCtl(){
+  if(!tp||!tp.isConnected)return;
+  var mode=GP.has&&ctlMode==='pad'?'pad':'kb';tp.innerHTML=mode==='pad'?padHTML:kbHTML;
+  Array.prototype.forEach.call(ctlRow.querySelectorAll('[data-ctl]'),function(b){b.classList.toggle('on',b.getAttribute('data-ctl')===mode);});
+}
+// In-world key prompts are canvas text: show A instead of E while the pad is in use.
+(function(){var cx=$('c').getContext('2d'),ft=cx.fillText;
+  cx.fillText=function(t){if(GP.active&&typeof t==='string'&&t.indexOf('[E]')>=0)arguments[0]=t.replace('[E]','[A]');return ft.apply(this,arguments);};})();
+
+/* ── shared pad core (same in every PICKLE GAMEPAD block) ── */
+function padsNow(){var a=[];try{var g=navigator.getGamepads?navigator.getGamepads():[];for(var i=0;i<g.length;i++)if(g[i]&&g[i].connected)a.push(g[i]);}catch(e){}return a;}
+function bp(p,i){var b=p.buttons[i];return !!b&&(b.pressed||b.value>0.5);}
+function axv(ps,i){var v=0;ps.forEach(function(p){var a=p.axes[i]||0;if(Math.abs(a)>Math.abs(v))v=a;});return v;}
+function shown(el){return !!el&&getComputedStyle(el).display!=='none';}
+function vis(el){return el.getClientRects().length>0&&!el.disabled&&getComputedStyle(el).visibility!=='hidden';}
+function key(k,code,down){document.body.dispatchEvent(new KeyboardEvent(down?'keydown':'keyup',{key:k,code:code,bubbles:true,cancelable:true}));}
+function tap(k,code){key(k,code,true);key(k,code,false);}
+var held={};
+function hold(k,code,on){if(on===(k in held))return;if(on)held[k]=code;else delete held[k];key(k,code,on);}
+function releaseAll(){for(var k in held)hold(k,held[k],false);}
+function swapEl(el,pairs){
+  if(GP.active){var h=el.innerHTML,n=h;pairs.forEach(function(p){n=n.split(p[0]).join(p[1]);});if(n!==h){el.__kb=h;el.innerHTML=n;el.__pad=el.innerHTML;}}
+  else if(el.__pad!==undefined){if(el.innerHTML===el.__pad)el.innerHTML=el.__kb;el.__pad=undefined;}
+}
+function swapText(){(CFG.swaps||[]).forEach(function(s){Array.prototype.forEach.call(document.querySelectorAll(s[0]),function(el){swapEl(el,s[1]);});});}
+(CFG.watch||[]).forEach(function(sel){var r=document.querySelector(sel);if(r)new MutationObserver(function(){if(GP.active)swapText();}).observe(r,{childList:true,subtree:true,characterData:true});});
+function setActive(v){if(GP.active===v)return;GP.active=v;html.classList.toggle('gp-pad',v);swapText();}
+function setHas(v){if(GP.has===v)return;GP.has=v;html.classList.toggle('gp-has',v);if(!v)setActive(false);if(CFG.onHas)CFG.onHas();}
+['keydown','mousedown'].forEach(function(t){addEventListener(t,function(e){if(e.isTrusted)setActive(false);},true);});
+addEventListener('mousemove',function(e){if(e.isTrusted&&Math.abs(e.movementX||0)+Math.abs(e.movementY||0)>3)setActive(false);},true);
+var cur=null,layerKey,stack=[],stale={},prev={},latch=false,repDir=null,repT=0,last=0;
+function items(L){return Array.prototype.filter.call(L.querySelectorAll('button,input[type=range]'),vis);}
+function primary(L){return (CFG.primary&&CFG.primary(L))||items(L)[0]||null;}
+function setCur(el){if(cur)cur.classList.remove('gp-focus');cur=el||null;if(cur){cur.classList.add('gp-focus');try{cur.scrollIntoView({block:'nearest'});}catch(e){}}}
+function move(L,d){
+  var list=items(L);if(!list.length)return;
+  if(!cur||list.indexOf(cur)<0)return setCur(primary(L));
+  if(cur.type==='range'&&(d==='l'||d==='r')){var s=+cur.step||1;if(s<5)s=5;cur.value=+cur.value+(d==='r'?s:-s);
+    cur.dispatchEvent(new Event('input',{bubbles:true}));cur.dispatchEvent(new Event('change',{bubbles:true}));return;}
+  var r=cur.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2,best=null,bs=1e9;
+  list.forEach(function(el){if(el===cur)return;var q=el.getBoundingClientRect(),dx=q.left+q.width/2-cx,dy=q.top+q.height/2-cy;
+    var mn=d==='u'?-dy:d==='d'?dy:d==='l'?-dx:dx,cr=(d==='u'||d==='d')?Math.max(0,q.left-r.right,r.left-q.right)*2+Math.abs(dx)*0.2:Math.abs(dy)*2;
+    if((d==='l'||d==='r')&&(q.bottom<=r.top||q.top>=r.bottom))return;   // left/right stays on its own row
+    if(mn>2&&mn+cr<bs){bs=mn+cr;best=el;}});
+  if(best)setCur(best);
+}
+function accept(L){
+  var list=items(L),i=cur?list.indexOf(cur):-1;
+  if(i<0){if(CFG.accept&&CFG.accept(L))return;return setCur(primary(L));}
+  if(cur.type==='range')return;
+  var el=cur;el.click();
+  if(!el.isConnected&&shown(L)){var nl=items(L);setCur(nl[Math.min(i,nl.length-1)]||null);}
+}
+function frame(now){
+  requestAnimationFrame(frame);
+  var dt=Math.min(0.05,Math.max(0,(now-last)/1000)),i;last=now;
+  var all=padsNow();setHas(all.length>0);
+  if(!all.length){releaseAll();prev={};return;}
+  var L=CFG.layer(),ps=CFG.pads?CFG.pads(all,L):all;
+  var P=function(i){for(var k=0;k<ps.length;k++)if(bp(ps[k],i))return true;return false;};
+  for(i in stale)if(!P(+i))delete stale[i];
+  var lk=L||'play';
+  if(lk!==layerKey){var was=layerKey;layerKey=lk;releaseAll();for(i=0;i<17;i++)if(P(i))stale[i]=1;latch=true;repDir=null;
+    if(was&&was!=='play')stack.push([was,cur]);
+    var j=-1;for(i=0;i<stack.length;i++)if(stack[i][0]===L)j=i;   // back on a menu we came from: keep its highlight
+    if(j>=0){var c0=stack[j][1];stack.length=j;setCur(c0&&c0.isConnected&&vis(c0)?c0:primary(L));}
+    else setCur(L?primary(L):null);
+    if(!L)stack.length=0;
+    if(CFG.onLayer)CFG.onLayer(L,was);}
+  else if(L&&cur&&!cur.isConnected)setCur(primary(L));
+  var hd=function(i){return P(i)&&!stale[i];},dn=function(i){return hd(i)&&!prev[i];};
+  var lx=axv(ps,0),ly=axv(ps,1),rx=axv(ps,2),ry=axv(ps,3),any=Math.hypot(lx,ly)>0.5||Math.hypot(rx,ry)>0.5;
+  for(i=0;i<17&&!any;i++)if(P(i))any=true;
+  if(any&&!GP.active){setActive(true);if(L){for(i=0;i<17;i++)if(P(i))stale[i]=1;latch=true;}}   // first touch in a menu only lights the highlight
+  if(L){
+    var m=Math.max(Math.abs(lx),Math.abs(ly)),sd=m>0.5?(Math.abs(lx)>Math.abs(ly)?(lx<0?'l':'r'):(ly<0?'u':'d')):null;
+    var d=hd(12)?'u':hd(13)?'d':hd(14)?'l':hd(15)?'r':sd;
+    if(latch){if(m<0.3&&!P(12)&&!P(13)&&!P(14)&&!P(15))latch=false;d=null;}   // a direction held into a menu waits for centre
+    if(d){if(d!==repDir){repDir=d;repT=now+380;move(L,d);}else if(now>=repT){repT=now+110;move(L,d);}}else repDir=null;
+    if(dn(0))accept(L);
+    else if(dn(1)){if(!(CFG.back&&CFG.back(L)))tap('Escape','Escape');}
+    else if(dn(9)){if(!(CFG.menu&&CFG.menu(L)))tap('Escape','Escape');}
+  }else if(CFG.play)CFG.play({ps:ps,P:P,hd:hd,dn:dn,lx:lx,ly:ly,rx:rx,ry:ry,dt:dt,now:now});
+  for(i=0;i<17;i++)prev[i]=P(i);
+}
+addEventListener('gamepadconnected',function(){setHas(padsNow().length>0);});
+addEventListener('gamepaddisconnected',function(){setHas(padsNow().length>0);});
+requestAnimationFrame(frame);
+})();
+</script>
+<!-- PICKLE GAMEPAD END -->
 </body>
 </html>

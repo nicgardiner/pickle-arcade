@@ -459,6 +459,8 @@ var BOOT = (function () {
     if (!document.getElementById('bootCss')) { var st = document.createElement('style'); st.id = 'bootCss'; st.textContent = css; document.head.appendChild(st); }
     root.classList.add('boot');
     (STYLES[style] || STYLES.power)(root);
+    var by = scaled(pix('A GAME BY JERTAL', 'bold 9px Consolas, monospace', { terminal: '#5dff8a', bloom: '#9ad84a' }[style] || '#f2c230', 1), unit(root));
+    by.style.cssText += ';position:absolute;left:3vw;bottom:4vh'; root.appendChild(by);
     var scan = document.createElement('div'); scan.className = 'scan'; root.appendChild(scan);
     return root;
   }
@@ -6832,6 +6834,7 @@ function sNoise(out, t, { dur = 0.1, gain = 0.5, type = 'lowpass', freq = 1000, 
   src.loop = true;   // (the buffer is 1 s; a random start point would cut long bursts short)
   src.start(t, Math.random() * 0.5);
   src.stop(t + dur + 0.05);
+  MUSIC.src?.push(src);
 }
 
 // A tone that can slide in pitch (and wobble, for growls).
@@ -23993,17 +23996,17 @@ function mVoice(out, t, freq, { waves = ['triangle'], detune = 0, gain = 0.1, at
     o.frequency.setValueAtTime(freq * (w === 'sine' && waves.length > 1 && i > 0 ? 0.5 : 1), t);
     if (glide) o.frequency.exponentialRampToValueAtTime(freq * glide, end - 0.05);
     o.detune.value = (i - (waves.length - 1) / 2) * detune;
-    o.connect(f); o.start(t); o.stop(end);
+    o.connect(f); o.start(t); o.stop(end); MUSIC.src?.push(o);
   });
   f.connect(g); g.connect(out);
   if (verb > 0) { const s = a.createGain(); s.gain.value = verb; g.connect(s); s.connect(audio.verbIn); }
 }
 const hz = midi => 440 * Math.pow(2, (midi - 69) / 12);
-function mKick(out, t, gain = 0.5) { const a = audio.ctx, o = a.createOscillator(), g = a.createGain(); o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.14); mEnv(g, t, gain, 0.004, 0, 0.3); o.connect(g); g.connect(out); o.start(t); o.stop(t + 0.4); }
+function mKick(out, t, gain = 0.5) { const a = audio.ctx, o = a.createOscillator(), g = a.createGain(); o.frequency.setValueAtTime(110, t); o.frequency.exponentialRampToValueAtTime(42, t + 0.14); mEnv(g, t, gain, 0.004, 0, 0.3); o.connect(g); g.connect(out); o.start(t); o.stop(t + 0.4); MUSIC.src?.push(o); }
 function mHat(out, t, gain = 0.04) { sNoise(out, t, { dur: 0.05, gain, type: 'highpass', freq: 7000, attack: 0.001 }); }
 
 // ---------------------------------------------------------------- the music: modes and layers
-const MUSIC = { mode: null, step: 0, next: 0, bar: 0, layers: {}, drone: null, heat: 0, chase: 0, search: 0, dead: false };
+const MUSIC = { mode: null, step: 0, next: 0, bar: 0, layers: {}, drone: null, heat: 0, chase: 0, search: 0, dead: false, wrote: [], src: null, at: {} };
 const CHASE_STATES = new Set(['chase', 'attack', 'charge', 'strike', 'grab', 'hunt', 'lunge']);
 const SEARCH_STATES = new Set(['search', 'investigate', 'alert', 'suspicious', 'sniff', 'track']);
 function musicInit() {
@@ -24032,25 +24035,41 @@ function musicState() {
   const heat = dm.on ? 0.6 : Math.min(1, (game.heat || 0) / (CFG.auditor.max || 100));
   return { mode: 'facility', chase: dm.on ? Math.max(chase, 0.35) : chase, tension: Math.max(heat, search * 0.8) };
 }
+function muPark(g, to, on, now) {
+  if (on) { g.idle = now; if (g.off) { g.off = false; g.connect(to); } }
+  else if (!g.off && now - (g.idle || -99) > 16) { g.off = true; g.disconnect(); }
+}
 function musicTick() {
   const a = audio.ctx;
   if (!a || a.state !== 'running' || !MUSIC.layers.home) return;
-  const now = a.currentTime, S = musicState(), L = MUSIC.layers, set = (k, v, tc = 1.2) => L[k].gain.setTargetAtTime(v, now, tc);
+  const now = a.currentTime, S = musicState(), L = MUSIC.layers, set = (k, v, tc = 1.2, p = L[k].gain) => {
+    if (v < 0.002) v = 0;
+    if (Math.abs(v - MUSIC.at[k]) <= 0.002) return;
+    MUSIC.at[k] = v; p.setTargetAtTime(v, now, tc); };
   // the pause menu muffles everything a little
-  audio.muffle.frequency.setTargetAtTime(game.paused ? 900 : 20000, now, 0.15);
-  if (S.mode !== MUSIC.mode) { MUSIC.mode = S.mode; MUSIC.step = 0; }
+  set('muffle', game.paused ? 900 : 20000, 0.15, audio.muffle.frequency);
+  if (S.mode !== MUSIC.mode) {
+    MUSIC.mode = S.mode; MUSIC.step = 0;
+    const i = MUSIC.wrote.findIndex(w => w.t >= now + 0.05);
+    if (i >= 0) { MUSIC.next = MUSIC.wrote[i].t; for (const w of MUSIC.wrote.splice(i)) for (const s of w.src) s.stop(); }
+  }
   // smooth the tension so layers swell rather than switch
   MUSIC.chase += ((S.chase || 0) - MUSIC.chase) * (S.chase > MUSIC.chase ? 0.25 : 0.03);
   MUSIC.heat += ((S.tension || 0) - MUSIC.heat) * 0.05;
   set('home', S.mode === 'home' ? 0.9 : 0, 1.5);
   set('drone', S.mode === 'facility' ? 0.55 + 0.25 * MUSIC.heat : 0, 2);
+  muPark(L.drone, audio.musicBus, S.mode === 'facility', now);
   set('eerie', S.mode === 'facility' ? 0.9 : 0, 2);
   set('pulse', S.mode === 'facility' ? Math.min(1, Math.max(0, (MUSIC.heat - 0.2) * 1.6) + MUSIC.chase * 0.6) : 0, 0.8);
   set('chase', S.mode === 'facility' ? Math.min(1, MUSIC.chase * 1.4) : 0, MUSIC.chase > 0.3 ? 0.3 : 1.5);
   // schedule eighth notes a little ahead
   const bpm = S.mode === 'home' ? 64 : 76 + 20 * MUSIC.chase, e8 = 30 / bpm;
   if (MUSIC.next < now) MUSIC.next = now + 0.05;
-  while (MUSIC.next < now + 0.25) { playStep(S.mode, MUSIC.step, MUSIC.next, e8); MUSIC.step++; MUSIC.next += e8; }
+  MUSIC.wrote = MUSIC.wrote.filter(w => w.t >= now);
+  while (MUSIC.next < now + 1.2) {
+    MUSIC.src = []; playStep(S.mode, MUSIC.step, MUSIC.next, e8);
+    MUSIC.wrote.push({ t: MUSIC.next, src: MUSIC.src }); MUSIC.src = null; MUSIC.step++; MUSIC.next += e8;
+  }
 }
 // Home: Am9 - Fmaj7 - Cadd9 - G6, a slow pad, a soft bass, a music box picking out chord tones.
 const HOME_CHORDS = [[57, 60, 64, 67, 71], [53, 57, 60, 64, 69], [48, 55, 60, 62, 64], [55, 59, 62, 64, 67]];
@@ -24089,7 +24108,7 @@ function playStep(mode, step, t, e8) {
     o.type = 'sawtooth'; o.frequency.value = hz(m); f.type = 'lowpass'; f.frequency.value = 1800;
     trem.frequency.value = 9; tg.gain.value = 0.012; trem.connect(tg); tg.connect(g.gain);
     const end = mEnv(g, t, 0.02, 0.3, e8 * 6, 0.6);
-    o.connect(f); f.connect(g); g.connect(L.chase); o.start(t); o.stop(end); trem.start(t); trem.stop(end);
+    o.connect(f); f.connect(g); g.connect(L.chase); o.start(t); o.stop(end); trem.start(t); trem.stop(end); MUSIC.src?.push(o, trem);
   }
 }
 // Stingers: dying, and getting out of a floor.
@@ -24161,7 +24180,8 @@ function ambTick() {
   const now = a.currentTime, place = ambPlace(), gen = game.mode === 'hub' && typeof built === 'function' && built('generator');
   for (const [k, g] of Object.entries(AMB.beds)) {
     const on = k === place || (k === 'hum' && game.mode === 'run') || (k === 'generator' && gen);
-    g.gain.setTargetAtTime(on ? 1 : 0, now, 1.2);   // areas cross-fade as you walk between them
+    muPark(g, audio.ambBus, on, now);
+    if (on !== !!g.on) { g.on = on; g.gain.setTargetAtTime(on ? 1 : 0, now, 1.2); }   // areas cross-fade as you walk between them
   }
   AMB.place = place;
   if (now >= AMB.nextEvent) {

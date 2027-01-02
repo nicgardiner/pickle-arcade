@@ -2,52 +2,158 @@ rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
 
+    // Nothing here deploys itself: paste this whole file into the Firebase console.
+    // Test it first: _dev/firestore-rules/test.mjs. Every app version still in use
+    // writes through these rules, so a field may be added as optional but an old
+    // one never made required or removed.
+
+    function signedIn() { return request.auth != null; }
+    function isOwner() {
+      return signedIn() && request.auth.uid == 'ueZpcTUtabV7BcUzjiwbZ4NTLne2';
+    }
+    function now() { return request.time.toMillis(); }
+    // Optional string field, at most `max` characters.
+    function str(d, key, max) {
+      return d.get(key, '') is string && d.get(key, '').size() <= max;
+    }
+    // Optional number field. Timestamps from a game window can carry a fraction.
+    function num(d, key) { return d.get(key, 0) is number; }
+
+    // ── Online rooms ─────────────────────────────────────────────────────────
+    // `ownerUid` (lobby-sdk v2.5+) names the host's sign-in. Rooms without one come
+    // from older versions, whose uid nobody recorded, so they stay open to everyone
+    // or those hosts couldn't close their own rooms.
     match /lobbies/{lobbyId} {
-      allow read:   if true;
-      allow create: if request.auth != null;
+      function mine(d) {
+        return !('ownerUid' in d) || d.ownerUid == request.auth.uid;
+      }
+      // Last sign of life. The oldest versions sent no heartbeat, only createdAt.
+      function beat(d) { return d.get('heartbeat', d.get('createdAt', 0)); }
+      // Players' clocks can be wrong by a time zone, so allow a day ahead, but no
+      // more: a room dated years ahead would never expire.
+      function beatOk(d) { return beat(d) is number && beat(d) <= now() + 86400000; }
 
-      // The heartbeat-only guard belongs on UPDATE (it compares the doc before
-      // and after a write). It was previously attached to `delete`, where
-      // request.resource doesn't exist — the condition errored, so EVERY
-      // delete was denied and closed rooms lived forever as ghosts. There was
-      // also no update rule at all, so heartbeat PATCHes were denied and live
-      // rooms vanished from browsers ~2 minutes after being created.
-      allow update: if request.auth != null
-        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['heartbeat']);
-
-      // Any signed-in player may delete a lobby doc. This has to stay open
-      // (not owner-only) for two reasons: hosts sign in anonymously and get a
-      // NEW uid every session, so even a host can't match its own old docs;
-      // and the SDK design has *readers* prune rooms whose heartbeat is >10
-      // minutes stale, which is inherently a cross-user delete.
-      allow delete: if request.auth != null;
-    }
-
-    // Global leaderboards — one doc per player per game, keyed by the player's
-    // Firebase UID (leaderboard-sdk.js). Anyone can read; you can only write
-    // your own doc, the score must be a number, and an update may never lower
-    // it. Reads are public so the boards show even before auth completes.
-    match /leaderboards/{gameId}/scores/{uid} {
       allow read: if true;
-      allow create: if request.auth != null
-        && request.auth.uid == uid
-        && request.resource.data.score is number;
-      allow update: if request.auth != null
-        && request.auth.uid == uid
-        && request.resource.data.score is number
-        && request.resource.data.score >= resource.data.score;
-      allow delete: if request.auth != null
-        && (request.auth.uid == uid
-            || request.auth.uid == 'ueZpcTUtabV7BcUzjiwbZ4NTLne2');
+
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly(
+             ['gameId', 'peerId', 'hostName', 'createdAt', 'heartbeat', 'label', 'ownerUid'])
+        && request.resource.data.keys().hasAll(['gameId', 'peerId', 'hostName', 'createdAt'])
+        && str(request.resource.data, 'gameId', 64)
+        && str(request.resource.data, 'peerId', 128)
+        && str(request.resource.data, 'hostName', 200)
+        && str(request.resource.data, 'label', 64)
+        && num(request.resource.data, 'createdAt')
+        && beatOk(request.resource.data)
+        && mine(request.resource.data);
+
+      // The host's "still here" stamp, and nothing else.
+      allow update: if signedIn()
+        && mine(resource.data)
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['heartbeat'])
+        && beatOk(request.resource.data);
+
+      // The host closes its room; anyone browsing may clear one dead for 10 minutes
+      // (lobby-sdk PRUNE_MS), which is how rooms of crashed hosts disappear.
+      allow delete: if signedIn()
+        && (mine(resource.data) || beat(resource.data) < now() - 600000);
     }
 
+    // ── Global leaderboards ──────────────────────────────────────────────────
+    // One doc per player per board, keyed by the player's Firebase UID
+    // (leaderboard-sdk.js). Anyone can read; you write only your own, and a score
+    // never goes down. Reads are public so boards show before sign-in completes.
+    match /leaderboards/{board}/scores/{uid} {
+      // Ceilings stop absurd scores, not believable fakes. Set far above real play
+      // so they never refuse an honest run. Timed boards store 86400 - seconds. A
+      // board not listed gets the default, so new games need no change here.
+      function maxScore() {
+        return board.matches('(minesweeper|coldmere_v1[.]0)__.*|switch_hunter_9') ? 86400 : {
+          'void_assault_v2': 100000,
+          'mountain_goat_climber_v2': 1000000,
+          'derpy_bird_v43': 10000,
+          'game_2048': 4000000,
+          'snake__easy': 1000000,
+          'snake__medium': 1000000,
+          'snake__hard': 1000000,
+          'snake__viper': 1000000,
+          'floe-fighters': 5000000,
+          'alien_alps__bunny': 5000000,
+          'alien_alps__blueridge': 5000000,
+          'alien_alps__timberline': 5000000,
+          'alien_alps__avalanche': 5000000,
+          'alien_alps__widowmaker': 5000000,
+          'vectordrome_v1': 5000000,
+          'sandfall__sand': 100000000,
+          'sandfall__classic': 10000000,
+          'sandfall__hyper': 100000,
+          'busy_byways': 1000000,
+          'hedgerows__journey': 5000000,
+          'hedgerows__quickplay': 5000000,
+          'hedgerows__hard': 5000000,
+          'glitchline': 1000000,
+          'stations': 100000,
+          'vehicle_crimes': 100000,
+          'closing_time': 100000
+        }.get(board, 1000000000);
+      }
+      function validScore(d) {
+        return d.keys().hasOnly(
+             ['score', 'meta', 'playerName', 'playerEmblem', 'playerId', 'client', 'updatedAt'])
+          && d.score is int && d.score <= maxScore()
+          && d.get('meta', {}) is map && d.get('meta', {}).size() <= 8
+          && d.get('meta', {}).values().join('').size() <= 400
+          && str(d, 'playerName', 48)
+          && str(d, 'playerEmblem', 16)
+          && str(d, 'playerId', 64)
+          && str(d, 'client', 8)
+          && num(d, 'updatedAt');
+      }
+
+      allow read: if true;
+      allow create: if signedIn() && request.auth.uid == uid
+        && validScore(request.resource.data);
+      allow update: if signedIn() && request.auth.uid == uid
+        && validScore(request.resource.data)
+        && request.resource.data.score >= resource.data.score;
+      allow delete: if signedIn() && (request.auth.uid == uid || isOwner());
+    }
+
+    // ── Feedback inbox + user registry (feedback.js) ─────────────────────────
+    // Two kinds of doc share this collection: messages under a random id, and one
+    // "user_<uid>" presence record per player. Only the owner can read either.
     match /feedback/{doc} {
-      allow create: if request.auth != null;
-      allow read, delete: if request.auth != null
-        && request.auth.uid == 'ueZpcTUtabV7BcUzjiwbZ4NTLne2';
-      allow update: if (request.auth != null
-                        && request.auth.uid == 'ueZpcTUtabV7BcUzjiwbZ4NTLne2')
-                    || (request.auth != null && doc == 'user_' + request.auth.uid);
+      function validProfile(d) {
+        return str(d, 'playerName', 200)
+          && str(d, 'playerEmblem', 16)
+          && str(d, 'playerId', 64)
+          && str(d, 'appVersion', 32)
+          && str(d, 'client', 8);
+      }
+      function validMessage(d) {
+        // Don't test `doc` here: a new message has no id yet, and reading it refuses the write.
+        return d.keys().hasOnly(['type', 'message', 'playerName', 'playerId', 'playerEmblem',
+                               'appVersion', 'client', 'createdAt', 'status'])
+          && d.get('type', 'feedback') == 'feedback'
+          && d.message is string && d.message.size() > 0 && d.message.size() <= 10000
+          && num(d, 'createdAt')
+          && str(d, 'status', 16)
+          && validProfile(d);
+      }
+      function validPresence(d) {
+        return signedIn() && doc == 'user_' + request.auth.uid
+          && d.keys().hasOnly(['type', 'playerId', 'playerName', 'playerEmblem', 'appVersion',
+                               'client', 'platform', 'firstSeen', 'lastSeen'])
+          && d.type == 'user_presence'
+          && str(d, 'platform', 64)
+          && num(d, 'firstSeen') && num(d, 'lastSeen')
+          && validProfile(d);
+      }
+
+      allow create: if signedIn()
+        && (validMessage(request.resource.data) || validPresence(request.resource.data));
+      allow update: if isOwner() || validPresence(request.resource.data);
+      allow read, delete: if isOwner();
     }
   }
 }

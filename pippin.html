@@ -135,6 +135,77 @@ html,body{height:100%;overflow:hidden;background:#05061a;font-family:'Nunito',sa
 </script>
 </head>
 <body>
+<!-- SPLASH (generated: _dev/splash) -->
+<style>
+#splash { --s: clamp(7px, min(1vw, 1.7778vh), 40px); position: fixed; inset: 0; z-index: 2147483000; overflow: hidden; cursor: none; display: grid; place-items: center; transform: none; font: 400 var(--s)/1 system-ui, sans-serif; background: radial-gradient(circle at 50% 50%, #2b3a78, #10142e 80%); }
+#splash * { box-sizing: border-box; margin: 0; padding: 0; }
+#splash .sp-box { position: relative; font-size: calc(var(--s) * 1.5); }
+#splash .sp-box * { position: absolute; display: block; max-width: none; max-height: none; min-width: 0; overflow: visible; }
+#splash .sp-by { position: absolute; left: 0; right: 0; top: 66%; text-align: center; white-space: nowrap; font: 600 max(16px, calc(var(--s) * 1.35))/1.2 system-ui, sans-serif; }
+#splash.go { animation: sp-out .22s ease-in both; }
+@keyframes sp-out { to { opacity: 0; } }
+@keyframes sp-spin { to { transform: rotate(1turn); } }
+@keyframes sp-bob { 0%, 100% { transform: translateY(.3em); } 50% { transform: translateY(-.3em); } }
+@keyframes sp-blink { 50% { opacity: .15; } }
+#splash .sp-di{animation:spk-di 1s infinite}#splash .sp-f0{animation:spk-f0 2s step-end infinite}#splash .sp-f1{animation:spk-f1 2s step-end infinite}
+@keyframes spk-di{0%{transform:none;animation-timing-function:cubic-bezier(.2,.6,.5,1)}30%{transform:translateY(-1.300em) rotate(90deg);animation-timing-function:cubic-bezier(.5,0,.8,.5)}58%{transform:rotate(180deg)}66%{transform:translateY(-.2em) rotate(184deg)}74%,100%{transform:rotate(180deg)}}@keyframes spk-f0{0%{opacity:1}15%{opacity:0}65%{opacity:1}}@keyframes spk-f1{0%{opacity:0}15%{opacity:1}65%{opacity:0}}
+#splash .sp-by { font-family:Georgia,serif;letter-spacing:.06em;color:#ffd97a }
+</style>
+<div id="splash" data-min="1000" data-out="230" role="status" aria-label="Loading"><div class="sp-box" style="width:7em;height:7.5em"><i class="sp-sw" style="left:1.1em;top:6.5em;width:4.8em;height:0.7em;background:rgba(0,0,0,.35);border-radius:50%"></i><i class="sp-di" style="left:1em;top:1.3em;width:5em;height:5em;"><svg class="sp-f0" viewBox="0 0 50 50" style="left:0em;top:0em;width:5em;height:5em;"><rect x="2" y="2" width="46" height="46" fill="#fdf6e3" rx="9" stroke="#c9a24b" stroke-width="2"/><circle cx="14" cy="14" r="4.3" fill="#7a2230" /><circle cx="36" cy="36" r="4.3" fill="#7a2230" /><circle cx="25" cy="25" r="4.3" fill="#7a2230" /></svg><svg class="sp-f1" viewBox="0 0 50 50" style="left:0em;top:0em;width:5em;height:5em;"><rect x="2" y="2" width="46" height="46" fill="#fdf6e3" rx="9" stroke="#c9a24b" stroke-width="2"/><circle cx="14" cy="14" r="4.3" fill="#7a2230" /><circle cx="36" cy="36" r="4.3" fill="#7a2230" /><circle cx="14" cy="36" r="4.3" fill="#7a2230" /><circle cx="36" cy="14" r="4.3" fill="#7a2230" /><circle cx="14" cy="25" r="4.3" fill="#7a2230" /><circle cx="36" cy="25" r="4.3" fill="#7a2230" /></svg></i></div><p class="sp-by">A game by Jertal</p></div>
+<script>
+// Loading screen core (same in every game; source: _dev/splash/core.js). The markup above is on screen from the first
+// paint and lifts by itself once the page has loaded and drawn a few frames (data-on="selector": also wait for that element;
+// data-manual: the game calls SPLASH.done()). CSS animations named sp-load* are progress: done() runs them quickly to their
+// end, adds .go (the fade), then removes everything after data-out ms. Any key, click or pad button skips the data-min
+// wait. While it is up no key, click or pad button reaches the game.
+window.SPLASH = (() => {
+  const el = document.getElementById('splash'), RUN = 200, eat = ['keydown', 'keyup', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend', 'wheel'];
+  let t0 = performance.now(), ready = false, skipped = false, going = false, loaded = false, n = 0, held = false, modal = null;
+  // Outside <body> (some games move everything in it into a scaled stage) and in the top layer (nothing draws above it).
+  const raise = () => { if (!el.showPopover) return; el.popover = 'manual'; if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); };
+  el.style.cssText += ';width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;padding:0';
+  document.documentElement.append(el);
+  raise();
+  requestAnimationFrame(() => { t0 = performance.now(); });
+  const pads = navigator.getGamepads ? navigator.getGamepads.bind(navigator) : () => [], pressed = () => [...pads()].some((p) => p && p.buttons.some((b) => b.pressed));
+  navigator.getGamepads = () => (SP.up || (held && (held = pressed())) ? [] : pads());   // a button held through the lift counts once let go
+  const hush = (e) => { e.stopImmediatePropagation(); if (e.type === 'keydown' || e.type === 'pointerdown') SP.skip(); };
+  const end = () => { if (!SP.up) return; held = pressed(); SP.up = false; for (const t of eat) removeEventListener(t, hush, true); el.remove(); };
+  const go = () => {
+    if (going || !ready) return;
+    const wait = skipped ? 0 : t0 + +el.dataset.min - performance.now();
+    if (wait > 0) return void setTimeout(go, wait);
+    going = true;
+    let run = 0;
+    for (const a of el.getAnimations({ subtree: true })) {
+      const left = /^sp-load/.test(a.animationName) ? a.effect.getComputedTiming().endTime - a.currentTime : 0;
+      if (left > RUN) { a.updatePlaybackRate(left / RUN); run = RUN; }
+    }
+    setTimeout(() => {
+      el.classList.add('go');
+      setTimeout(end, +el.dataset.out);
+    }, run);
+  };
+  const SP = { up: true, skip() { skipped = true; go(); }, done() { if (ready) return; ready = true; go(); }, end };
+  for (const t of eat) addEventListener(t, hush, { capture: true, passive: false });
+  if ('manual' in el.dataset) addEventListener('error', () => { if (!ready) end(); });   // a game that failed to start can't call done()
+  addEventListener('load', () => { loaded = true; });
+  addEventListener('DOMContentLoaded', () => setTimeout(() => { loaded = true; }, 2500));   // offline, a web font can hold 'load' back
+  requestAnimationFrame(function tick() {
+    if (!SP.up) return;
+    requestAnimationFrame(tick);
+    const m = document.querySelector('dialog:modal');   // a <dialog> the game opened meanwhile went on top: go back over it
+    if (m && m !== modal) { modal = m; raise(); }
+    if (!skipped && pressed()) SP.skip();
+    if ('manual' in el.dataset || !loaded) return;
+    if (el.dataset.on && performance.now() - t0 < 15000 && !document.querySelector(el.dataset.on)) return;
+    if (++n > 4) SP.done();
+  });
+  return SP;
+})();
+</script>
+<script>for (let i = 0; i < 4; i++) document.write('<scr' + 'ipt src="data:text/javascript,' + i + '"></scr' + 'ipt>');</script>
+<!-- /SPLASH -->
   <!-- ===== Pickle Game Library: player chip (main menu only) + Exit confirm ===== -->
   <div id="gl-player-chip" style="display:none"></div>
   <div id="gl-exit-confirm" style="display:none">
@@ -820,7 +891,7 @@ html,body{height:100%;overflow:hidden;background:#05061a;font-family:'Nunito',sa
 // generated-impulse reverb send so everything sits in the same "room".
 const Sfx=(()=>{ let ctx=null,master=null,comp=null,verb=null,wet=null,noiseBuf=null,enabled=true;
   const c=()=>{ if(!ctx){ try{
-      ctx=new (window.AudioContext||window.webkitAudioContext)();
+      ctx=window.__pippinAC=window.__pippinAC||new (window.AudioContext||window.webkitAudioContext)({latencyHint:'playback'});
       comp=ctx.createDynamicsCompressor();
       comp.threshold.value=-16; comp.knee.value=18; comp.ratio.value=5; comp.attack.value=.002; comp.release.value=.18;
       master=ctx.createGain(); master.gain.value=enabled?1:0;
@@ -5839,7 +5910,7 @@ class ArcadeMusic {
   }
   _ac(){
     if(this.ctx) return;
-    this.ctx=new (window.AudioContext||window.webkitAudioContext)();
+    this.ctx=window.__pippinAC=window.__pippinAC||new (window.AudioContext||window.webkitAudioContext)({latencyHint:'playback'});
     this.master=this.ctx.createGain();
     this.master.gain.value=this.volume;
     this.analyser=this.ctx.createAnalyser();
@@ -5921,8 +5992,8 @@ class ArcadeMusic {
   }
   _sched(){
     if(!this.playing) return;
-    while(this._nextTime < this.ctx.currentTime+0.12){
-      this._scheduleStep(this._step,this._nextTime);
+    while(this._nextTime < this.ctx.currentTime+1.2){
+      if(this._nextTime >= this.ctx.currentTime) this._scheduleStep(this._step,this._nextTime);   // after a longer stall: skip the missed steps, stay in step
       var d=this._sixteenth();
       if(this.swing) d=(this._step%2===0)?d*1.2:d*0.8;
       this._nextTime+=d;
@@ -5958,7 +6029,7 @@ class ArcadeMusic {
   window.__setMusicOn=function(on){ if(killed) return; muted=!on; if(on){ startOnce(); resumeIfNeeded(); } applyMusic(); };
   // Hard stop for good (game closed): kill the track and don't let a later click revive it.
   window.__killMusic=function(){ killed=true;
-    try{ music.setVolume(0); }catch(e){}
+    try{ music.setVolume(0); music.master.disconnect(); }catch(e){}
     try{ music.stop(); }catch(e){}
     try{ if(music.ctx && music.ctx.state!=='closed') music.ctx.suspend(); }catch(e){} };
 

@@ -21,6 +21,8 @@
  *   5. Generates covers/manifest.json ({gameId: contentHash}) for cache
  *      busting — the web equivalent of the app's list-covers IPC.
  *   6. Bakes package.json's version into web-shim.js (__SITE_VERSION__).
+ *   7. Console Edition: web/console/ → site/xbox/, plus console-bridge.js in
+ *      every game page whose entry has "gamepad": true (see web/console/README.md).
  *
  * No dependencies — plain Node 18+. CI runs this in
  * .github/workflows/deploy-pages.yml on every push to main.
@@ -176,7 +178,11 @@ async function main() {
       html = await readText(localPath);
     }
 
-    const tags = ['<script src="gamesdk-web.js"></script>'];
+    // console-bridge.js first: inert in a normal tab, and inside the Console
+    // Edition's game frame it must patch window.close / getGamepads before
+    // anything else runs (gamesdk-web.js reads the flag it sets).
+    const tags = g.gamepad === true ? ['<script src="console-bridge.js"></script>'] : [];
+    tags.push('<script src="gamesdk-web.js"></script>');
     if (online.has(g.id)) tags.push('<script src="lobby-sdk.js"></script>');
     if (boards.has(g.id)) tags.push('<script src="leaderboard-sdk.js"></script>');
     await writeText(path.join(SITE, g.fileName), injectScripts(html, tags));
@@ -212,25 +218,23 @@ async function main() {
   log('game-updates.json baked (' + stamped + '/' + games.length + ' stamped)');
 
   // ── 4. Console (gamepad) edition → site/xbox/ ─────────────────────────────
-  // console-site/ is a self-contained static build: its own shell, gamepad
-  // SDK (console-sdk.js / console-pad.js), and console conversions of six
-  // games. Everything in it is relative-pathed, so it works unchanged under
-  // the xbox/ subpath. Console browsers are redirected there by web-shim.js.
-  const CONSOLE_SRC = path.join(ROOT, 'console-site');
-  if (!(await exists(CONSOLE_SRC))) fail('console-site/ missing — the console edition ships with the site');
-  const SKIP_CONSOLE = /^(README\.md|\.nojekyll|\.DS_Store)$/i;
-  let consoleFiles = 0;
-  async function copyTree(src, dest) {
-    for (const ent of await fs.readdir(src, { withFileTypes: true })) {
-      if (SKIP_CONSOLE.test(ent.name)) continue;
-      const s = path.join(src, ent.name), d = path.join(dest, ent.name);
-      if (ent.isDirectory()) await copyTree(s, d);
-      else { await copyFile(s, d); consoleFiles++; }
+  // Only the shell lives in web/console/. Its library is the site's own
+  // games.json (entries with "gamepad": true) and it plays the site's own game
+  // pages in a frame (../<fileName>), each carrying console-bridge.js from
+  // step 3, so every deploy updates the console with no extra step.
+  const CONSOLE_SRC = path.join(ROOT, 'web', 'console');
+  if (!(await exists(path.join(CONSOLE_SRC, 'index.html')))) fail('web/console/index.html missing — the console edition ships with the site');
+  await fs.cp(CONSOLE_SRC, path.join(SITE, 'xbox'), { recursive: true, filter: s => !/README\.md$/i.test(s) });
+  await copyFile(path.join(ROOT, 'web', 'console-bridge.js'), path.join(SITE, 'console-bridge.js'));
+  const padGames = games.filter(g => g.gamepad === true);
+  if (!padGames.length) fail('console edition: no games.json entry has "gamepad": true');
+  for (const g of padGames) {
+    const html = await readText(path.join(SITE, g.fileName));
+    if (html.indexOf('console-bridge.js') < 0 || html.indexOf('console-bridge.js') > html.indexOf('gamesdk-web.js')) {
+      fail('console edition: ' + g.fileName + ' is missing console-bridge.js ahead of gamesdk-web.js');
     }
   }
-  await copyTree(CONSOLE_SRC, path.join(SITE, 'xbox'));
-  if (!(await exists(path.join(SITE, 'xbox', 'index.html')))) fail('console edition: xbox/index.html missing after copy');
-  log('console edition → xbox/ (' + consoleFiles + ' files)');
+  log('console edition → xbox/ (' + padGames.length + ' controller games)');
 
   // ── 5. Pages niceties ──────────────────────────────────────────────────────
   await writeText(path.join(SITE, '.nojekyll'), '');

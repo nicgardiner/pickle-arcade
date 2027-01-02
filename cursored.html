@@ -169,6 +169,77 @@
   @keyframes glp-blink { 50% { opacity: 0; } }
 </style>
 
+<!-- SPLASH (generated: _dev/splash) -->
+<style>
+#splash { --s: clamp(7px, min(1vw, 1.7778vh), 40px); position: fixed; inset: 0; z-index: 2147483000; overflow: hidden; cursor: none; display: grid; place-items: center; transform: none; font: 400 var(--s)/1 system-ui, sans-serif; background: radial-gradient(circle at 50% 50%, #1c2230, #050609 80%); }
+#splash * { box-sizing: border-box; margin: 0; padding: 0; }
+#splash .sp-box { position: relative; font-size: calc(var(--s) * 1.5); }
+#splash .sp-box * { position: absolute; display: block; max-width: none; max-height: none; min-width: 0; overflow: visible; }
+#splash .sp-by { position: absolute; left: 0; right: 0; top: 66%; text-align: center; white-space: nowrap; font: 600 max(16px, calc(var(--s) * 1.35))/1.2 system-ui, sans-serif; }
+#splash.go { animation: sp-out .22s ease-in both; }
+@keyframes sp-out { to { opacity: 0; } }
+@keyframes sp-spin { to { transform: rotate(1turn); } }
+@keyframes sp-bob { 0%, 100% { transform: translateY(.3em); } 50% { transform: translateY(-.3em); } }
+@keyframes sp-blink { 50% { opacity: .15; } }
+#splash .sp-fa{animation:spk-fa 1.4s ease-out infinite}#splash .sp-fb{animation:spk-fb 1.4s ease-out infinite}#splash .sp-cr{animation:spk-cr 1.4s ease-out infinite}#splash .sp-ar{animation:spk-ar 1.4s cubic-bezier(.7,0,.2,1) infinite}
+@keyframes spk-fa{0%,30%{transform:none;opacity:1}60%,72%{transform:translate(-.9em,.3em) rotate(-9deg);opacity:1}88%{transform:translate(-1em,.5em) rotate(-10deg);opacity:0}89%{transform:none;opacity:0}100%{transform:none;opacity:1}}@keyframes spk-fb{0%,30%{transform:none;opacity:1}60%,72%{transform:translate(.9em,.3em) rotate(9deg);opacity:1}88%{transform:translate(1em,.5em) rotate(10deg);opacity:0}89%{transform:none;opacity:0}100%{transform:none;opacity:1}}@keyframes spk-cr{0%,20%{transform:rotate(26deg) scaleY(0);opacity:1}32%{transform:rotate(26deg) scaleY(1);opacity:1}55%,100%{transform:rotate(26deg) scaleY(1);opacity:0}}@keyframes spk-ar{0%,12%{transform:none}32%,62%{transform:translate(-3.800em,5.800em)}100%{transform:none}}
+#splash .sp-by { font-family:'Courier New',monospace;font-weight:700;letter-spacing:.14em;color:#f0c263 }
+</style>
+<div id="splash" data-min="1000" data-out="230" role="status" aria-label="Loading"><div class="sp-box" style="width:10em;height:8em"><svg class="sp-fa" viewBox="0 0 58 48" style="left:2em;top:1.7em;width:5.8em;height:4.8em;"><path d="M4 8H22L26 13H33L18 44H4Z" fill="#d9a441" /><path d="M4 20H30L18 44H4Z" fill="#f0c263" /></svg><svg class="sp-fb" viewBox="0 0 58 48" style="left:2em;top:1.7em;width:5.8em;height:4.8em;"><path d="M34 13H54V44H19Z" fill="#d9a441" /><path d="M31 20H54V44H19Z" fill="#f0c263" /></svg><i class="sp-cr" style="left:4.9em;top:0.3em;width:0.16em;height:7.4em;background:linear-gradient(transparent,#7fe9ff,transparent)"></i><svg class="sp-ar" viewBox="0 0 20 29" style="left:6.3em;top:0.2em;width:2em;height:2.9em;"><path d="M2 2V23L7 18.500L10.500 27L14.500 25.200L11 17H18Z" fill="#f4f7ff" stroke="#0a0c12" stroke-width="1.600" stroke-linejoin="round"/></svg></div><p class="sp-by">A descent by RevengeViper</p></div>
+<script>
+// Loading screen core (same in every game; source: _dev/splash/core.js). The markup above is on screen from the first
+// paint and lifts by itself once the page has loaded and drawn a few frames (data-on="selector": also wait for that element;
+// data-manual: the game calls SPLASH.done()). CSS animations named sp-load* are progress: done() runs them quickly to their
+// end, adds .go (the fade), then removes everything after data-out ms. Any key, click or pad button skips the data-min
+// wait. While it is up no key, click or pad button reaches the game.
+window.SPLASH = (() => {
+  const el = document.getElementById('splash'), RUN = 200, eat = ['keydown', 'keyup', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend', 'wheel'];
+  let t0 = performance.now(), ready = false, skipped = false, going = false, loaded = false, n = 0, held = false, modal = null;
+  // Outside <body> (some games move everything in it into a scaled stage) and in the top layer (nothing draws above it).
+  const raise = () => { if (!el.showPopover) return; el.popover = 'manual'; if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); };
+  el.style.cssText += ';width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;padding:0';
+  document.documentElement.append(el);
+  raise();
+  requestAnimationFrame(() => { t0 = performance.now(); });
+  const pads = navigator.getGamepads ? navigator.getGamepads.bind(navigator) : () => [], pressed = () => [...pads()].some((p) => p && p.buttons.some((b) => b.pressed));
+  navigator.getGamepads = () => (SP.up || (held && (held = pressed())) ? [] : pads());   // a button held through the lift counts once let go
+  const hush = (e) => { e.stopImmediatePropagation(); if (e.type === 'keydown' || e.type === 'pointerdown') SP.skip(); };
+  const end = () => { if (!SP.up) return; held = pressed(); SP.up = false; for (const t of eat) removeEventListener(t, hush, true); el.remove(); };
+  const go = () => {
+    if (going || !ready) return;
+    const wait = skipped ? 0 : t0 + +el.dataset.min - performance.now();
+    if (wait > 0) return void setTimeout(go, wait);
+    going = true;
+    let run = 0;
+    for (const a of el.getAnimations({ subtree: true })) {
+      const left = /^sp-load/.test(a.animationName) ? a.effect.getComputedTiming().endTime - a.currentTime : 0;
+      if (left > RUN) { a.updatePlaybackRate(left / RUN); run = RUN; }
+    }
+    setTimeout(() => {
+      el.classList.add('go');
+      setTimeout(end, +el.dataset.out);
+    }, run);
+  };
+  const SP = { up: true, skip() { skipped = true; go(); }, done() { if (ready) return; ready = true; go(); }, end };
+  for (const t of eat) addEventListener(t, hush, { capture: true, passive: false });
+  if ('manual' in el.dataset) addEventListener('error', () => { if (!ready) end(); });   // a game that failed to start can't call done()
+  addEventListener('load', () => { loaded = true; });
+  addEventListener('DOMContentLoaded', () => setTimeout(() => { loaded = true; }, 2500));   // offline, a web font can hold 'load' back
+  requestAnimationFrame(function tick() {
+    if (!SP.up) return;
+    requestAnimationFrame(tick);
+    const m = document.querySelector('dialog:modal');   // a <dialog> the game opened meanwhile went on top: go back over it
+    if (m && m !== modal) { modal = m; raise(); }
+    if (!skipped && pressed()) SP.skip();
+    if ('manual' in el.dataset || !loaded) return;
+    if (el.dataset.on && performance.now() - t0 < 15000 && !document.querySelector(el.dataset.on)) return;
+    if (++n > 4) SP.done();
+  });
+  return SP;
+})();
+</script>
+<script>for (let i = 0; i < 4; i++) document.write('<scr' + 'ipt src="data:text/javascript,' + i + '"></scr' + 'ipt>');</script>
+<!-- /SPLASH -->
 <div id="wrap"><canvas id="c"></canvas></div>
 
 <!-- TITLE -->
@@ -600,8 +671,13 @@ const Audio = (() => {
     scheduleStep();
   }
   let tempo = 460; // ms per step
+  // steps are written 1.2 s ahead on the audio clock, so a busy PC neither drops nor drags them
   function scheduleStep() {
-    musicTimer = setInterval(() => tick(), tempo);
+    let next = actx.currentTime + tempo / 1000;
+    musicTimer = setInterval(() => {
+      if (next < actx.currentTime) next = actx.currentTime + 0.05;
+      while (next < actx.currentTime + 1.2) { tick(next); next += tempo / 1000; }
+    }, 50);
   }
   function note(freq, t, dur, type, gain, filt) {
     const o = actx.createOscillator(), g = actx.createGain();
@@ -614,9 +690,7 @@ const Audio = (() => {
     g.gain.exponentialRampToValueAtTime(0.0008, t + dur);
     o.start(t); o.stop(t + dur + 0.05);
   }
-  function tick() {
-    if (!started) return;
-    const t = actx.currentTime + 0.02;
+  function tick(t) {
     const bar = Math.floor(step / 8) % bassLine.length;
     const bassNote = bassLine[bar];
     // bass pulse every 2 steps
@@ -635,7 +709,6 @@ const Audio = (() => {
   }
   function setIntensity(level) { // 0..1, ramps tempo with floor depth
     tempo = 470 - level * 150;
-    if (musicTimer) { clearInterval(musicTimer); scheduleStep(); }
   }
 
   // SFX

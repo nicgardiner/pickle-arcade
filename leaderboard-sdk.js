@@ -127,6 +127,7 @@
     authInFlight = (async () => {
       const refresh = lsGet(FB_REFRESH_KEY);
       if (refresh) {
+        let renewFailed = false;
         try {
           const res = await fetchT(TOKEN_URL, {
             method: 'POST',
@@ -142,7 +143,11 @@
             if (myUid) persist(FB_UID_KEY, myUid);
             return;
           }
-        } catch (e) { /* fall through to sign-up */ }
+          renewFailed = res.status !== 400;   // 400 = the token itself is dead: sign up again below
+        } catch (e) { renewFailed = true; }
+        // A dropped connection or server hiccup must not swap this player for a new
+        // one: their scores belong to the old UID. Fail now, retry on the next call.
+        if (renewFailed) throw netError();
       }
       const res  = await fetchT(AUTH_URL, {
         method: 'POST',

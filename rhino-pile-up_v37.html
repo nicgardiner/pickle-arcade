@@ -115,6 +115,77 @@
 </style>
 </head>
 <body>
+<!-- SPLASH (generated: _dev/splash) -->
+<style>
+#splash { --s: clamp(7px, min(1vw, 1.7778vh), 40px); position: fixed; inset: 0; z-index: 2147483000; overflow: hidden; cursor: none; display: grid; place-items: center; transform: none; font: 400 var(--s)/1 system-ui, sans-serif; background: radial-gradient(circle at 50% 50%, #2f4a6e, #101a29 80%); }
+#splash * { box-sizing: border-box; margin: 0; padding: 0; }
+#splash .sp-box { position: relative; font-size: calc(var(--s) * 1.5); }
+#splash .sp-box * { position: absolute; display: block; max-width: none; max-height: none; min-width: 0; overflow: visible; }
+#splash .sp-by { position: absolute; left: 0; right: 0; top: 66%; text-align: center; white-space: nowrap; font: 600 max(16px, calc(var(--s) * 1.35))/1.2 system-ui, sans-serif; }
+#splash.go { animation: sp-out .22s ease-in both; }
+@keyframes sp-out { to { opacity: 0; } }
+@keyframes sp-spin { to { transform: rotate(1turn); } }
+@keyframes sp-bob { 0%, 100% { transform: translateY(.3em); } 50% { transform: translateY(-.3em); } }
+@keyframes sp-blink { 50% { opacity: .15; } }
+#splash .sp-cm{animation:spk-cm 2s infinite}
+@keyframes spk-cm{0%{transform:translate(-1em,3.4em);opacity:0}8%{opacity:1}14%{transform:translate(-.9em,2.2em)}26%{transform:translate(-.6em,1em) rotate(-8deg)}38%{transform:translate(.6em,-.6em) rotate(8deg)}52%{transform:translate(2.4em,-1.7em)}60%{transform:translate(3em,-2.5em)}68%{transform:translate(3em,-1.7em)}76%{transform:translate(3em,-2.5em)}84%,94%{transform:translate(3em,-1.7em);opacity:1}100%{transform:translate(3em,-1.7em);opacity:0}}
+#splash .sp-by { font-family:'Arial Rounded MT Bold','Trebuchet MS',sans-serif;font-weight:700;color:#fbbf24 }
+</style>
+<div id="splash" data-min="1000" data-out="230" role="status" aria-label="Loading"><div class="sp-box" style="width:13em;height:8em"><svg  viewBox="0 0 120 66" style="left:0.4em;top:1.2em;width:12em;height:6.6em;"><g stroke="#3c4652" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="M8 64V38Q8 20 30 18Q50 12 66 18Q76 12 86 20L98 26L112 6L112 34Q110 46 94 46L84 46V64H70V50H34V64H20V46Z" fill="#8d9aa8" /><path d="M80 16L78 8L86 14Z" fill="#8d9aa8" /><path d="M34 50Q50 56 70 50M66 18Q70 32 84 46" fill="none" /></g><circle cx="96" cy="32" r="2" fill="#1c232b" /></svg><i class="sp-cm" style="left:1em;top:2.5em;width:1.6em;height:2.4em;"><svg  viewBox="0 0 16 24" style="left:0em;top:0em;width:1.6em;height:2.4em;"><g stroke="#5a2c08" stroke-width="1" stroke-linejoin="round" stroke-linecap="round"><circle cx="8" cy="4.5" r="3.6" fill="#ffd9a8" /><path d="M4 9H12V17H4Z" fill="#fbbf24" /><path d="M4 10L0.500 4M12 10L15.500 4M6 17L4 23M10 17L12 23" fill="none" stroke="#fbbf24" stroke-width="2"/></g></svg></i></div><p class="sp-by">A game by Moziii</p></div>
+<script>
+// Loading screen core (same in every game; source: _dev/splash/core.js). The markup above is on screen from the first
+// paint and lifts by itself once the page has loaded and drawn a few frames (data-on="selector": also wait for that element;
+// data-manual: the game calls SPLASH.done()). CSS animations named sp-load* are progress: done() runs them quickly to their
+// end, adds .go (the fade), then removes everything after data-out ms. Any key, click or pad button skips the data-min
+// wait. While it is up no key, click or pad button reaches the game.
+window.SPLASH = (() => {
+  const el = document.getElementById('splash'), RUN = 200, eat = ['keydown', 'keyup', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend', 'wheel'];
+  let t0 = performance.now(), ready = false, skipped = false, going = false, loaded = false, n = 0, held = false, modal = null;
+  // Outside <body> (some games move everything in it into a scaled stage) and in the top layer (nothing draws above it).
+  const raise = () => { if (!el.showPopover) return; el.popover = 'manual'; if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); };
+  el.style.cssText += ';width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;padding:0';
+  document.documentElement.append(el);
+  raise();
+  requestAnimationFrame(() => { t0 = performance.now(); });
+  const pads = navigator.getGamepads ? navigator.getGamepads.bind(navigator) : () => [], pressed = () => [...pads()].some((p) => p && p.buttons.some((b) => b.pressed));
+  navigator.getGamepads = () => (SP.up || (held && (held = pressed())) ? [] : pads());   // a button held through the lift counts once let go
+  const hush = (e) => { e.stopImmediatePropagation(); if (e.type === 'keydown' || e.type === 'pointerdown') SP.skip(); };
+  const end = () => { if (!SP.up) return; held = pressed(); SP.up = false; for (const t of eat) removeEventListener(t, hush, true); el.remove(); };
+  const go = () => {
+    if (going || !ready) return;
+    const wait = skipped ? 0 : t0 + +el.dataset.min - performance.now();
+    if (wait > 0) return void setTimeout(go, wait);
+    going = true;
+    let run = 0;
+    for (const a of el.getAnimations({ subtree: true })) {
+      const left = /^sp-load/.test(a.animationName) ? a.effect.getComputedTiming().endTime - a.currentTime : 0;
+      if (left > RUN) { a.updatePlaybackRate(left / RUN); run = RUN; }
+    }
+    setTimeout(() => {
+      el.classList.add('go');
+      setTimeout(end, +el.dataset.out);
+    }, run);
+  };
+  const SP = { up: true, skip() { skipped = true; go(); }, done() { if (ready) return; ready = true; go(); }, end };
+  for (const t of eat) addEventListener(t, hush, { capture: true, passive: false });
+  if ('manual' in el.dataset) addEventListener('error', () => { if (!ready) end(); });   // a game that failed to start can't call done()
+  addEventListener('load', () => { loaded = true; });
+  addEventListener('DOMContentLoaded', () => setTimeout(() => { loaded = true; }, 2500));   // offline, a web font can hold 'load' back
+  requestAnimationFrame(function tick() {
+    if (!SP.up) return;
+    requestAnimationFrame(tick);
+    const m = document.querySelector('dialog:modal');   // a <dialog> the game opened meanwhile went on top: go back over it
+    if (m && m !== modal) { modal = m; raise(); }
+    if (!skipped && pressed()) SP.skip();
+    if ('manual' in el.dataset || !loaded) return;
+    if (el.dataset.on && performance.now() - t0 < 15000 && !document.querySelector(el.dataset.on)) return;
+    if (++n > 4) SP.done();
+  });
+  return SP;
+})();
+</script>
+<script>for (let i = 0; i < 4; i++) document.write('<scr' + 'ipt src="data:text/javascript,' + i + '"></scr' + 'ipt>');</script>
+<!-- /SPLASH -->
 <div id="wrap">
   <canvas id="c"></canvas>
 
@@ -1469,6 +1540,10 @@
     };
   })();
 
+  // PICKLE GAMEPAD hook (read-only): turn state + a limb end in screen px, for the pad block at the end of the file.
+  window.__rhinoPad = { st: () => ({ player: game.player, online: net.active, mode: game.mode, phase: game.phase }),
+    end: (id) => { const c = game.climber; if (!c || !c.limbs[id]) return null; const e = c.limbs[id].end; return { x: W / 2 + e.x * scale, y: H * ANCHOR + (e.y - game.cam.y) * scale }; } };
+
   showScreen('title');
   showMenu(true);
 })();
@@ -1511,5 +1586,154 @@
   else init();
 })();
 </script>
+<!-- PICKLE GAMEPAD START (Console Edition 2026-12-18). Self-contained controller support: talks to the game through
+     synthetic key/mouse events, button clicks, the DOM and the one read-only window.__rhinoPad hook in the main
+     script. After a fresh drop: paste this block back before </body> and re-add that hook (two lines, marked
+     "PICKLE GAMEPAD hook"). Notes: _dev/console-2026-12-18/thirdparty-3d/REPORT.txt -->
+<style>
+html:not(.gp-has) .gp-only{display:none!important}
+html:not(.gp-pad) .gp-focus{outline:none!important}
+.gp-focus{outline:3px solid #fff!important;outline-offset:3px}
+#gp-ctl button{font-size:13px;padding:7px 14px}
+#gp-ctl button.on{background:linear-gradient(#fde68a,#f59e0b);color:#1a1a1a;border-color:transparent}
+</style>
+<script>
+(function(){
+'use strict';
+var html=document.documentElement,GP={has:false,active:false},$=function(id){return document.getElementById(id);};
+
+/* ── game config: Rhino Pile-Up (hot-seat: on player N's turn pad N drives, if there is one; online, the game
+      itself only lets the local seat act) ── */
+var hook=function(){return window.__rhinoPad||null;};
+var LIMBS=[[4,'w','handL'],[5,'d','handR'],[6,'a','footL'],[7,'s','footR']],lastLimb=null,aimOn=false;   // LB RB = arms, LT RT = legs
+function aim(x,y){var cv=$('c'),r=cv.getBoundingClientRect();cv.dispatchEvent(new MouseEvent('mousemove',{clientX:r.left+x,clientY:r.top+y,bubbles:true}));}
+var ctlMode='pad',keysEl=document.querySelector('#scrTitle .keys'),kbHTML=keysEl?keysEl.innerHTML:'',ctlRow=null;
+var padHTML='<b>LB</b>/<b>RB</b> arms &nbsp;·&nbsp; <b>LT</b>/<b>RT</b> legs &nbsp;·&nbsp; hold a button &amp; steer with a stick, release to grab &nbsp;·&nbsp; <b>A</b> to start / freeze';
+var CFG={
+  layer:function(){
+    var ids=['gl-exit-confirm','rp-settings','gl-pause-overlay','results'];
+    for(var i=0;i<ids.length;i++){var e=$(ids[i]);if(shown(e))return e;}
+    var m=$('menu');return shown(m)?(m.querySelector('.screen:not(.hidden)')||m):null;
+  },
+  primary:function(L){return L.id==='gl-exit-confirm'?$('gl-exit-no'):L.id==='scrPlayers'?document.querySelector('#countSel .on'):L.id==='scrRules'?document.querySelector('#timeSel .on'):null;},
+  back:function(L){var b=L.id==='scrPlayers'?$('backTitle'):L.id==='scrRules'?$('backPlayers'):null;if(b){b.click();return true;}return false;},
+  pads:function(all,L){var h=hook();if(L||!h||all.length<2)return all;var s=h.st();return !s.online&&all[s.player]?[all[s.player]]:all;},
+  play:function(c){
+    var h=hook(),s=h?h.st():null,climb=!s||(s.mode==='play'&&s.phase==='climbing');
+    LIMBS.forEach(function(l){var on=climb&&c.hd(l[0]);if(on&&!(l[1] in held)){lastLimb=l;aimOn=true;}hold(l[1],'Key'+l[1].toUpperCase(),on);});
+    if(c.dn(0))tap('Enter','Enter');                     // A = start the turn / freeze
+    if(c.dn(9))tap('Escape','Escape');                   // Menu = pause (local play only, as on the keyboard)
+    if(!h||!lastLimb||!(lastLimb[1] in held))return;
+    // Either stick steers the held limb: aim a little ahead of its hand/foot, so it moves the way the stick points.
+    var x=c.lx,y=c.ly;if(c.rx*c.rx+c.ry*c.ry>x*x+y*y){x=c.rx;y=c.ry;}
+    var m=Math.hypot(x,y),e=h.end(lastLimb[2]);if(!e)return;
+    if(m>0.2){aim(e.x+x/m*90,e.y+y/m*90);aimOn=true;}else if(aimOn){aim(e.x,e.y);aimOn=false;}
+  },
+  swaps:[
+    ['#hint',[['Hold W/D (arms) or A/S (legs), aim with the mouse, release to grab. ENTER to freeze early.','Hold LB/RB (arms) or LT/RT (legs), steer with a stick, release to grab. A to freeze early.']]],
+    ['#banner .small',[['press <b>ENTER</b> to begin','press <b>A</b> to begin']]],
+    ['#scrRules p.lead',[['pressing ENTER','pressing A']]],
+    ['#gl-pause-overlay .glp-sub',[['Esc or P to resume &nbsp;·&nbsp; or click anywhere','☰ or B to resume']]]
+  ],
+  watch:['#hint','#banner'],
+  onHas:function(){ctlMode='pad';renderCtl();}
+};
+// Controls list = the keys line on the title card; the Keyboard & mouse | Controller toggle sits at the bottom of that card.
+if(keysEl){
+  ctlRow=document.createElement('div');ctlRow.id='gp-ctl';ctlRow.className='row gp-only';
+  ctlRow.innerHTML='<button class="ghost" data-ctl="kb">Keyboard &amp; mouse</button><button class="ghost" data-ctl="pad">Controller</button>';
+  keysEl.parentNode.appendChild(ctlRow);
+  ctlRow.addEventListener('click',function(e){var b=e.target.closest('[data-ctl]');if(b){ctlMode=b.getAttribute('data-ctl');renderCtl();}});
+}
+function renderCtl(){
+  if(!keysEl)return;var mode=GP.has&&ctlMode==='pad'?'pad':'kb';keysEl.innerHTML=mode==='pad'?padHTML:kbHTML;
+  Array.prototype.forEach.call(ctlRow.querySelectorAll('[data-ctl]'),function(b){b.classList.toggle('on',b.getAttribute('data-ctl')===mode);});
+}
+// The W/A/S/D letters on the climber's hands and feet are canvas text: show the pad buttons while the pad is in use.
+(function(){var cx=$('c').getContext('2d'),ft=cx.fillText,LBL={W:'LB',D:'RB',A:'LT',S:'RT'};
+  cx.fillText=function(t){if(GP.active&&LBL[t]&&/^bold 10px/.test(this.font))arguments[0]=LBL[t];return ft.apply(this,arguments);};})();
+
+/* ── shared pad core (same in every PICKLE GAMEPAD block) ── */
+function padsNow(){var a=[];try{var g=navigator.getGamepads?navigator.getGamepads():[];for(var i=0;i<g.length;i++)if(g[i]&&g[i].connected)a.push(g[i]);}catch(e){}return a;}
+function bp(p,i){var b=p.buttons[i];return !!b&&(b.pressed||b.value>0.5);}
+function axv(ps,i){var v=0;ps.forEach(function(p){var a=p.axes[i]||0;if(Math.abs(a)>Math.abs(v))v=a;});return v;}
+function shown(el){return !!el&&getComputedStyle(el).display!=='none';}
+function vis(el){return el.getClientRects().length>0&&!el.disabled&&getComputedStyle(el).visibility!=='hidden';}
+function key(k,code,down){document.body.dispatchEvent(new KeyboardEvent(down?'keydown':'keyup',{key:k,code:code,bubbles:true,cancelable:true}));}
+function tap(k,code){key(k,code,true);key(k,code,false);}
+var held={};
+function hold(k,code,on){if(on===(k in held))return;if(on)held[k]=code;else delete held[k];key(k,code,on);}
+function releaseAll(){for(var k in held)hold(k,held[k],false);}
+function swapEl(el,pairs){
+  if(GP.active){var h=el.innerHTML,n=h;pairs.forEach(function(p){n=n.split(p[0]).join(p[1]);});if(n!==h){el.__kb=h;el.innerHTML=n;el.__pad=el.innerHTML;}}
+  else if(el.__pad!==undefined){if(el.innerHTML===el.__pad)el.innerHTML=el.__kb;el.__pad=undefined;}
+}
+function swapText(){(CFG.swaps||[]).forEach(function(s){Array.prototype.forEach.call(document.querySelectorAll(s[0]),function(el){swapEl(el,s[1]);});});}
+(CFG.watch||[]).forEach(function(sel){var r=document.querySelector(sel);if(r)new MutationObserver(function(){if(GP.active)swapText();}).observe(r,{childList:true,subtree:true,characterData:true});});
+function setActive(v){if(GP.active===v)return;GP.active=v;html.classList.toggle('gp-pad',v);swapText();}
+function setHas(v){if(GP.has===v)return;GP.has=v;html.classList.toggle('gp-has',v);if(!v)setActive(false);if(CFG.onHas)CFG.onHas();}
+['keydown','mousedown'].forEach(function(t){addEventListener(t,function(e){if(e.isTrusted)setActive(false);},true);});
+addEventListener('mousemove',function(e){if(e.isTrusted&&Math.abs(e.movementX||0)+Math.abs(e.movementY||0)>3)setActive(false);},true);
+var cur=null,layerKey,stack=[],stale={},prev={},latch=false,repDir=null,repT=0,last=0;
+function items(L){return Array.prototype.filter.call(L.querySelectorAll('button,input[type=range]'),vis);}
+function primary(L){return (CFG.primary&&CFG.primary(L))||items(L)[0]||null;}
+function setCur(el){if(cur)cur.classList.remove('gp-focus');cur=el||null;if(cur){cur.classList.add('gp-focus');try{cur.scrollIntoView({block:'nearest'});}catch(e){}}}
+function move(L,d){
+  var list=items(L);if(!list.length)return;
+  if(!cur||list.indexOf(cur)<0)return setCur(primary(L));
+  if(cur.type==='range'&&(d==='l'||d==='r')){var s=+cur.step||1;if(s<5)s=5;cur.value=+cur.value+(d==='r'?s:-s);
+    cur.dispatchEvent(new Event('input',{bubbles:true}));cur.dispatchEvent(new Event('change',{bubbles:true}));return;}
+  var r=cur.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2,best=null,bs=1e9;
+  list.forEach(function(el){if(el===cur)return;var q=el.getBoundingClientRect(),dx=q.left+q.width/2-cx,dy=q.top+q.height/2-cy;
+    var mn=d==='u'?-dy:d==='d'?dy:d==='l'?-dx:dx,cr=(d==='u'||d==='d')?Math.max(0,q.left-r.right,r.left-q.right)*2+Math.abs(dx)*0.2:Math.abs(dy)*2;
+    if((d==='l'||d==='r')&&(q.bottom<=r.top||q.top>=r.bottom))return;   // left/right stays on its own row
+    if(mn>2&&mn+cr<bs){bs=mn+cr;best=el;}});
+  if(best)setCur(best);
+}
+function accept(L){
+  var list=items(L),i=cur?list.indexOf(cur):-1;
+  if(i<0){if(CFG.accept&&CFG.accept(L))return;return setCur(primary(L));}
+  if(cur.type==='range')return;
+  var el=cur;el.click();
+  if(!el.isConnected&&shown(L)){var nl=items(L);setCur(nl[Math.min(i,nl.length-1)]||null);}
+}
+function frame(now){
+  requestAnimationFrame(frame);
+  var dt=Math.min(0.05,Math.max(0,(now-last)/1000)),i;last=now;
+  var all=padsNow();setHas(all.length>0);
+  if(!all.length){releaseAll();prev={};return;}
+  var L=CFG.layer(),ps=CFG.pads?CFG.pads(all,L):all;
+  var P=function(i){for(var k=0;k<ps.length;k++)if(bp(ps[k],i))return true;return false;};
+  for(i in stale)if(!P(+i))delete stale[i];
+  var lk=L||'play';
+  if(lk!==layerKey){var was=layerKey;layerKey=lk;releaseAll();for(i=0;i<17;i++)if(P(i))stale[i]=1;latch=true;repDir=null;
+    if(was&&was!=='play')stack.push([was,cur]);
+    var j=-1;for(i=0;i<stack.length;i++)if(stack[i][0]===L)j=i;   // back on a menu we came from: keep its highlight
+    if(j>=0){var c0=stack[j][1];stack.length=j;setCur(c0&&c0.isConnected&&vis(c0)?c0:primary(L));}
+    else setCur(L?primary(L):null);
+    if(!L)stack.length=0;
+    if(CFG.onLayer)CFG.onLayer(L,was);}
+  else if(L&&cur&&!cur.isConnected)setCur(primary(L));
+  var hd=function(i){return P(i)&&!stale[i];},dn=function(i){return hd(i)&&!prev[i];};
+  var lx=axv(ps,0),ly=axv(ps,1),rx=axv(ps,2),ry=axv(ps,3),any=Math.hypot(lx,ly)>0.5||Math.hypot(rx,ry)>0.5;
+  for(i=0;i<17&&!any;i++)if(P(i))any=true;
+  if(any&&!GP.active){setActive(true);if(L){for(i=0;i<17;i++)if(P(i))stale[i]=1;latch=true;}}   // first touch in a menu only lights the highlight
+  if(L){
+    var m=Math.max(Math.abs(lx),Math.abs(ly)),sd=m>0.5?(Math.abs(lx)>Math.abs(ly)?(lx<0?'l':'r'):(ly<0?'u':'d')):null;
+    var d=hd(12)?'u':hd(13)?'d':hd(14)?'l':hd(15)?'r':sd;
+    if(latch){if(m<0.3&&!P(12)&&!P(13)&&!P(14)&&!P(15))latch=false;d=null;}   // a direction held into a menu waits for centre
+    if(d){if(d!==repDir){repDir=d;repT=now+380;move(L,d);}else if(now>=repT){repT=now+110;move(L,d);}}else repDir=null;
+    if(dn(0))accept(L);
+    else if(dn(1)){if(!(CFG.back&&CFG.back(L)))tap('Escape','Escape');}
+    else if(dn(9)){if(!(CFG.menu&&CFG.menu(L)))tap('Escape','Escape');}
+  }else if(CFG.play)CFG.play({ps:ps,P:P,hd:hd,dn:dn,lx:lx,ly:ly,rx:rx,ry:ry,dt:dt,now:now});
+  for(i=0;i<17;i++)prev[i]=P(i);
+}
+addEventListener('gamepadconnected',function(){setHas(padsNow().length>0);});
+addEventListener('gamepaddisconnected',function(){setHas(padsNow().length>0);});
+requestAnimationFrame(frame);
+})();
+</script>
+<!-- PICKLE GAMEPAD END -->
 </body>
 </html>

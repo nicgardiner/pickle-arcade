@@ -39,7 +39,78 @@ canvas{display:block;image-rendering:pixelated;touch-action:none;box-shadow:0 0 
 /* Pickle Arcade — player chip */
 #gl-player-chip{position:fixed;top:10px;left:12px;z-index:9990;background:rgba(8,8,20,0.72);color:#FFD700;border:1px solid rgba(255,215,0,0.55);border-radius:6px;padding:6px 12px;font:bold 12px monospace;letter-spacing:1px;opacity:0.65;pointer-events:none;display:none;}
 </style>
-</head><body><canvas id="c"></canvas><script>
+</head><body>
+<!-- SPLASH (generated: _dev/splash) -->
+<style>
+#splash { --s: clamp(7px, min(1vw, 1.7778vh), 40px); position: fixed; inset: 0; z-index: 2147483000; overflow: hidden; cursor: none; display: grid; place-items: center; transform: none; font: 400 var(--s)/1 system-ui, sans-serif; background: radial-gradient(circle at 50% 50%, #2c1a63, #090614 80%); }
+#splash * { box-sizing: border-box; margin: 0; padding: 0; }
+#splash .sp-box { position: relative; font-size: calc(var(--s) * 1.5); }
+#splash .sp-box * { position: absolute; display: block; max-width: none; max-height: none; min-width: 0; overflow: visible; }
+#splash .sp-by { position: absolute; left: 0; right: 0; top: 66%; text-align: center; white-space: nowrap; font: 600 max(16px, calc(var(--s) * 1.35))/1.2 system-ui, sans-serif; }
+#splash.go { animation: sp-out .22s ease-in both; }
+@keyframes sp-out { to { opacity: 0; } }
+@keyframes sp-spin { to { transform: rotate(1turn); } }
+@keyframes sp-bob { 0%, 100% { transform: translateY(.3em); } 50% { transform: translateY(-.3em); } }
+@keyframes sp-blink { 50% { opacity: .15; } }
+#splash .sp-hp{animation:sp-bob 1.2s ease-in-out infinite}#splash .sp-cn{animation:spk-cn 1.1s linear infinite}
+@keyframes spk-cn{25%{transform:scaleX(.12)}50%{transform:scaleX(1)}75%{transform:scaleX(.12)}}
+#splash .sp-by { font-family:'Courier New',monospace;font-weight:700;letter-spacing:.14em;color:#ffd84a }
+</style>
+<div id="splash" data-min="1000" data-out="230" role="status" aria-label="Loading"><div class="sp-box" style="width:6em;height:7em"><i class="sp-hp" style="left:1em;top:0.6em;width:4em;height:4.8em;"><svg class="sp-cn" viewBox="0 0 40 48" style="left:0em;top:0em;width:4em;height:4.8em;"><g shape-rendering="crispEdges"><rect x="12" y="0" width="16" height="48" fill="#c98a10" /><rect x="4" y="8" width="32" height="32" fill="#c98a10" /><rect x="0" y="12" width="40" height="24" fill="#c98a10" /><rect x="12" y="4" width="16" height="40" fill="#ffd84a" /><rect x="8" y="8" width="24" height="32" fill="#ffd84a" /><rect x="4" y="12" width="32" height="24" fill="#ffd84a" /><rect x="12" y="8" width="4" height="28" fill="#fff3b0" /><rect x="20" y="12" width="4" height="24" fill="#c98a10" /></g></svg></i><i class="sp-sw" style="left:1.4em;top:6.2em;width:3.2em;height:0.5em;background:rgba(0,0,0,.45);border-radius:50%"></i></div><p class="sp-by">A quest by Electricman</p></div>
+<script>
+// Loading screen core (same in every game; source: _dev/splash/core.js). The markup above is on screen from the first
+// paint and lifts by itself once the page has loaded and drawn a few frames (data-on="selector": also wait for that element;
+// data-manual: the game calls SPLASH.done()). CSS animations named sp-load* are progress: done() runs them quickly to their
+// end, adds .go (the fade), then removes everything after data-out ms. Any key, click or pad button skips the data-min
+// wait. While it is up no key, click or pad button reaches the game.
+window.SPLASH = (() => {
+  const el = document.getElementById('splash'), RUN = 200, eat = ['keydown', 'keyup', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend', 'wheel'];
+  let t0 = performance.now(), ready = false, skipped = false, going = false, loaded = false, n = 0, held = false, modal = null;
+  // Outside <body> (some games move everything in it into a scaled stage) and in the top layer (nothing draws above it).
+  const raise = () => { if (!el.showPopover) return; el.popover = 'manual'; if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); };
+  el.style.cssText += ';width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;padding:0';
+  document.documentElement.append(el);
+  raise();
+  requestAnimationFrame(() => { t0 = performance.now(); });
+  const pads = navigator.getGamepads ? navigator.getGamepads.bind(navigator) : () => [], pressed = () => [...pads()].some((p) => p && p.buttons.some((b) => b.pressed));
+  navigator.getGamepads = () => (SP.up || (held && (held = pressed())) ? [] : pads());   // a button held through the lift counts once let go
+  const hush = (e) => { e.stopImmediatePropagation(); if (e.type === 'keydown' || e.type === 'pointerdown') SP.skip(); };
+  const end = () => { if (!SP.up) return; held = pressed(); SP.up = false; for (const t of eat) removeEventListener(t, hush, true); el.remove(); };
+  const go = () => {
+    if (going || !ready) return;
+    const wait = skipped ? 0 : t0 + +el.dataset.min - performance.now();
+    if (wait > 0) return void setTimeout(go, wait);
+    going = true;
+    let run = 0;
+    for (const a of el.getAnimations({ subtree: true })) {
+      const left = /^sp-load/.test(a.animationName) ? a.effect.getComputedTiming().endTime - a.currentTime : 0;
+      if (left > RUN) { a.updatePlaybackRate(left / RUN); run = RUN; }
+    }
+    setTimeout(() => {
+      el.classList.add('go');
+      setTimeout(end, +el.dataset.out);
+    }, run);
+  };
+  const SP = { up: true, skip() { skipped = true; go(); }, done() { if (ready) return; ready = true; go(); }, end };
+  for (const t of eat) addEventListener(t, hush, { capture: true, passive: false });
+  if ('manual' in el.dataset) addEventListener('error', () => { if (!ready) end(); });   // a game that failed to start can't call done()
+  addEventListener('load', () => { loaded = true; });
+  addEventListener('DOMContentLoaded', () => setTimeout(() => { loaded = true; }, 2500));   // offline, a web font can hold 'load' back
+  requestAnimationFrame(function tick() {
+    if (!SP.up) return;
+    requestAnimationFrame(tick);
+    const m = document.querySelector('dialog:modal');   // a <dialog> the game opened meanwhile went on top: go back over it
+    if (m && m !== modal) { modal = m; raise(); }
+    if (!skipped && pressed()) SP.skip();
+    if ('manual' in el.dataset || !loaded) return;
+    if (el.dataset.on && performance.now() - t0 < 15000 && !document.querySelector(el.dataset.on)) return;
+    if (++n > 4) SP.done();
+  });
+  return SP;
+})();
+</script>
+<script>for (let i = 0; i < 4; i++) document.write('<scr' + 'ipt src="data:text/javascript,' + i + '"></scr' + 'ipt>');</script>
+<!-- /SPLASH --><canvas id="c"></canvas><script>
 const C=document.getElementById('c'),ctx=C.getContext('2d');
 const W=1024,H=600;C.width=W;C.height=H;
 function resize(){const s=Math.min(window.innerWidth/W,window.innerHeight/H);C.style.width=Math.floor(W*s)+'px';C.style.height=Math.floor(H*s)+'px';}
@@ -1562,4 +1633,136 @@ loop();
   else init();
 })();
 </script>
+<!-- PICKLE GAMEPAD START (Pickle Arcade, 2026-12-18) — controller support. Self-contained: if a new drop of this
+     game arrives, paste this whole block back in just before </body>. It drives the game only through synthetic key
+     events into its own handlers, clicks on its own pause/settings/exit buttons, and the canvas menu's hover point
+     (`mouse`) + click queue (`clickQ`).
+     Play: stick/D-pad move · A jump · X/B/RT shoot · Y shop · ☰ pause. Shop: D-pad browse, A buy/equip, B close,
+     ☰ continue after a world. Menus: D-pad/stick move, A pick, B back. -->
+<style>html.pk-pad .pk-focus{outline:2px solid #FFD700;outline-offset:3px;}</style>
+<script>
+(function(){
+  if(!navigator.getGamepads)return;
+  var NAMES=['A','B','X','Y','LB','RB','LT','RT','View','Menu','L','R','U','D'],DIRS={L:[-1,0],R:[1,0],U:[0,-1],D:[0,1]};
+  var KEY={Space:' ',Escape:'Escape',Enter:'Enter',ArrowLeft:'ArrowLeft',ArrowRight:'ArrowRight',ArrowUp:'ArrowUp',ArrowDown:'ArrowDown',ShiftLeft:'Shift',KeyM:'m',KeyB:'b'};
+  var padIdx=0,mode=null,prev={},stale={},since={},held={},padOn=false,focus=null,domEl=null,G;
+  function setPad(on){if(padOn===on)return;padOn=on;document.documentElement.classList.toggle('pk-pad',on);if(!on){domMark(null);if(G.off)G.off();}}
+  addEventListener('keydown',function(e){if(e.isTrusted)setPad(false);},true);
+  addEventListener('mousedown',function(e){if(e.isTrusted)setPad(false);},true);
+  var mx=null,my=null;   // only a real move counts: Chromium re-sends a still cursor on layout changes
+  addEventListener('mousemove',function(e){if(!e.isTrusted)return;if(mx!==null&&(e.clientX!==mx||e.clientY!==my))setPad(false);mx=e.clientX;my=e.clientY;},true);
+  function kev(t,code){document.body.dispatchEvent(new KeyboardEvent(t,{code:code,key:KEY[code]||code,bubbles:true,cancelable:true}));}
+  function tap(code){kev('keydown',code);kev('keyup',code);}
+  function hold(code,on){if(on&&!held[code]){held[code]=1;kev('keydown',code);}else if(!on&&held[code]){delete held[code];kev('keyup',code);}}
+  function read(){
+    var ps=navigator.getGamepads()||[],p,i,q;
+    for(i=0;i<ps.length;i++){q=ps[i];if(q&&q.connected&&(q.buttons.some(function(b){return b.pressed;})||q.axes.some(function(a){return Math.abs(a)>0.5;}))){padIdx=i;break;}}
+    p=ps[padIdx];
+    if(!p||!p.connected){p=null;for(i=0;i<ps.length;i++)if(ps[i]&&ps[i].connected){p=ps[i];padIdx=i;break;}}
+    if(!p)return null;
+    function b(n){var x=p.buttons[n];return !!x&&(x.pressed||x.value>0.5);}
+    var ax=p.axes[0]||0,ay=p.axes[1]||0;
+    return{A:b(0),B:b(1),X:b(2),Y:b(3),LB:b(4),RB:b(5),LT:b(6),RT:b(7),View:b(8),Menu:b(9),L:b(14)||ax<-0.5,R:b(15)||ax>0.5,U:b(12)||ay<-0.5,D:b(13)||ay>0.5};
+  }
+  function frame(){
+    requestAnimationFrame(frame);
+    if(G.swap)G.swap();
+    var s=read();if(!s)return;
+    var i,n,d,now=performance.now(),p={},r={};
+    for(i=0;i<NAMES.length;i++)if(s[NAMES[i]])setPad(true);
+    var m=G.mode();
+    // A new screen: let go of held keys, and ignore anything still held until it is released.
+    if(m!==mode){mode=m;for(n in held)hold(n,false);focus=null;domMark(null);for(i=0;i<NAMES.length;i++)stale[NAMES[i]]=s[NAMES[i]];}
+    for(i=0;i<NAMES.length;i++){n=NAMES[i];if(!s[n])stale[n]=false;d=s[n]&&!stale[n];
+      p[n]=d&&!prev[n];if(p[n])since[n]=now;
+      r[n]=p[n]||(!!(d&&DIRS[n])&&now-since[n]>=400&&(since[n]=now-290,true));
+      prev[n]=d;s[n]=d;}
+    G.step(m,s,p,r);
+  }
+  function has(list,id){for(var i=0;i<list.length;i++)if(list[i].id===id)return list[i];return null;}
+  function nav(list,dir){
+    var cur=has(list,focus),i,t,best,bs=1e9;if(!cur)return list.length?list[0].id:null;best=cur;
+    var cx=cur.x+cur.w/2,cy=cur.y+cur.h/2;
+    for(i=0;i<list.length;i++){t=list[i];if(t===cur)continue;
+      var dx=t.x+t.w/2-cx,dy=t.y+t.h/2-cy,al=dir[0]?dx*dir[0]:dy*dir[1],ac=dir[0]?Math.abs(dy):Math.abs(dx);
+      if(al>2&&al+ac*2<bs){bs=al+ac*2;best=t;}}
+    return best.id;
+  }
+  function domMark(el){if(domEl)domEl.classList.remove('pk-focus');domEl=el;if(el)el.classList.add('pk-focus');}
+  // DOM menu: highlight moves between the visible controls; left/right on a range slider steps it instead.
+  function domMenu(els,p,r,def){
+    var list=els.filter(function(e){return e&&e.getClientRects().length;}).map(function(e){var b=e.getBoundingClientRect();return{id:e,x:b.left,y:b.top,w:b.width,h:b.height};});
+    if(!has(list,focus))focus=has(list,def)?def:(list[0]?list[0].id:null);
+    for(var k in DIRS)if(r[k]){
+      if(focus&&focus.type==='range'&&DIRS[k][0]){focus.value=+focus.value+DIRS[k][0]*(+focus.step||1)*5;focus.dispatchEvent(new Event('input',{bubbles:true}));focus.dispatchEvent(new Event('change',{bubbles:true}));}
+      else focus=nav(list,DIRS[k]);
+    }
+    domMark(padOn?focus:null);
+    if(p.A&&focus&&focus.type!=='range')focus.click();
+  }
+  function exitStep(p,r){domMenu([document.getElementById('gl-exit-no'),document.getElementById('gl-exit-yes')],p,r,document.getElementById('gl-exit-no'));if(p.B||p.Menu)tap('Escape');}
+
+  // ── Hero's Quest adapter ──
+  function $(id){return document.getElementById(id);}
+  G={
+    mode:function(){
+      var xc=$('gl-exit-confirm');if(xc&&xc.style.display!=='none')return 'exit';
+      if(glSettingsOpen)return 'set';
+      if(glPaused)return 'pause';
+      if(shopOpen)return gs==='levelcomplete'?'ishop':'shop';
+      return gs;   // start · playing · bosswin · win
+    },
+    step:function(m,s,p,r){
+      var k;
+      if(m==='exit'){exitStep(p,r);return;}
+      if(m==='set'){domMenu([$('gl-vol-slider'),$('gl-settings-done')],p,r,$('gl-vol-slider'));if(p.B||p.Menu)tap('Escape');return;}
+      if(m==='pause'){domMenu([$('gl-resume-btn'),$('gl-settings-btn'),$('gl-exit-btn')],p,r,$('gl-resume-btn'));if(p.B||p.Menu)tap('Escape');return;}
+      if(m==='shop'||m==='ishop'){   // the shop already has full keyboard control: arrows, B buy/equip, Esc close, Enter continue
+        for(k in DIRS)if(r[k]){var a='Arrow'+{L:'Left',R:'Right',U:'Up',D:'Down'}[k];tap(a);P[a]=false;}   // don't leave a queued jump for when the shop closes
+        if(p.A)tap('KeyB');
+        if(m==='shop'){if(p.B||p.Menu)tap('Escape');if(p.Y)tap('KeyM');}
+        else if(p.Menu)tap('Enter');
+        return;
+      }
+      if(m==='start'){
+        var list=menuButtons().map(function(b){return{id:b.id,x:b.x,y:b.y,w:b.w,h:b.h};});
+        if(!has(list,focus))focus=list[0].id;
+        for(k in DIRS)if(r[k])focus=nav(list,DIRS[k]);
+        var t=has(list,focus);
+        if(padOn){mouse.x=t.x+t.w/2;mouse.y=t.y+t.h/2;}   // the menu's own hover look marks the highlight
+        if(p.A)clickQ={x:t.x+t.w/2,y:t.y+t.h/2};
+        if(p.Y)tap('KeyM');
+        if(p.Menu)tap('Escape');
+        return;
+      }
+      if(padOn&&mouse.x>-999){mouse.x=-999;mouse.y=-999;}
+      if(m==='playing'){
+        hold('ArrowLeft',s.L&&!s.R);hold('ArrowRight',s.R&&!s.L);hold('ArrowUp',s.A);hold('Space',s.X||s.B||s.RT);
+        if(p.Y||p.View)tap('KeyM');
+        if(p.Menu)tap('Escape');
+        return;
+      }
+      // win / boss-defeated screens. Space pressed while shooting is never consumed in play, and these screens read
+      // press('Enter')||press('Space'): drop it so one A doesn't skip the win screen or auto-start a run on the title.
+      if(p.A){P.Space=false;tap('Enter');}
+      if(p.Menu)tap('Escape');
+    },
+    // Existing key hints read as pad buttons while the pad is the active device.
+    swap:function(){var e=document.querySelector('#gl-pause-overlay .glp-sub');if(e){var t=padOn?'\u2630 OR B TO RESUME':'ESC OR P TO RESUME';if(e.textContent!==t)e.textContent=t;}}
+  };
+  var EX={'SPACE / CLICK  \u00b7  M SHOP':'X / RT  \u00b7  Y SHOP','M  \u2014  SHOP':'Y  \u2014  SHOP',
+    '\u2190 \u2192   /   A  D':'STICK  /  D-PAD','\u2191 / W   (double jump)':'A   (double jump)','SPACE  /  MOUSE CLICK':'X  /  RT',
+    'M  (opens between worlds)':'Y  (opens between worlds)','ESC  /  P':'\u2630 MENU',
+    'Press ENTER for the main menu':'Press A for the main menu','Press ENTER to continue':'Press A to continue',
+    'EQUIP  [B]':'EQUIP  [A]','CLOSE  [M]':'CLOSE  [B]'};
+  var RX=[[/  \[B\]$/,'  [A]'],[/click or press ENTER$/,'press \u2630']];
+  var c2=C.getContext('2d'),ft=c2.fillText;
+  c2.fillText=function(t,x,y,w){
+    if(padOn&&typeof t==='string'){if(EX.hasOwnProperty(t))t=EX[t];else for(var i=0;i<RX.length;i++)t=t.replace(RX[i][0],RX[i][1]);}
+    return w===undefined?ft.call(this,t,x,y):ft.call(this,t,x,y,w);
+  };
+  requestAnimationFrame(frame);
+})();
+</script>
+<!-- PICKLE GAMEPAD END -->
 </body></html>

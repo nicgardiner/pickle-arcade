@@ -2,6 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
+<!-- CSP (2026-12-18). Same file on the website (no covers: there; covers/ is 'self').
+     connect-src = Firebase (feedback, presence, leaderboards) + GitHub releases API (site "Get the app").
+     img-src blob: = baked card bitmaps; data: = custom cover uploads + bonus popup art.
+     'unsafe-inline' scripts: inline onclick=/onerror= handlers in index.html and renderer.js templates. -->
+<meta http-equiv="Content-Security-Policy" content="default-src 'self' covers:; script-src 'self' 'unsafe-inline'; style-src 'self' 'unsafe-inline'; img-src 'self' covers: data: blob:; connect-src 'self' covers: https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com https://api.github.com; object-src 'none'; base-uri 'self'; form-action 'none'">
 <title>Pickle Arcade</title>
 <link rel="icon" type="image/png" href="assets/icon.png">
 <link rel="stylesheet" href="style.css">
@@ -23,6 +28,8 @@
   <div class="logo"><img class="logo-img" src="assets/logo-header.png" alt=""> <span>PICKLE</span> ARCADE</div>
   <!-- Dev machine only: revealed by renderer when dev-shelf-available says so -->
   <button class="header-btn" id="devshelf-btn" style="display:none">🛠 Dev Shelf</button>
+  <!-- Website build only: the gamepad/TV shell (site/xbox/) -->
+  <a class="header-btn web-only" id="console-btn" href="xbox/" title="Console Edition" aria-label="Console Edition">🎮<span> Console Edition</span></a>
   <button class="header-btn" id="share-btn">🔗 Share</button>
   <button class="header-btn" id="feedback-btn">🐞 Feedback</button>
   <button class="header-btn" id="whatsnew-btn">✨ What's New</button>
@@ -120,11 +127,15 @@
     <div class="ds-toolbar">
       <span class="section-label">🛠 Dev Shelf</span>
       <div class="ds-tabs">
-        <button class="ds-tab active" id="ds-tab-projects">🗂 Projects</button>
+        <button class="ds-tab active" id="ds-tab-projects">🔨 Workshop</button>
+        <button class="ds-tab" id="ds-tab-onboarded">🎮 Onboarded</button>
+        <button class="ds-tab" id="ds-tab-tools">🧰 Tools</button>
+        <!-- 🚀 My Games in partner mode, 🤝 Partners on Nic's machine (dsPubTabLabel) -->
+        <button class="ds-tab" id="ds-tab-published"></button>
         <button class="ds-tab" id="ds-tab-ideas">💡 Ideas</button>
-        <!-- partner mode only (renderer reveals it when getAppInfo().partner is set) -->
-        <button class="ds-tab" id="ds-tab-published" style="display:none">🚀 Published</button>
       </div>
+      <!-- Partner mode only -->
+      <button class="section-tool-btn" id="ds-onb-open" style="display:none">📤 Submit for onboarding</button>
       <span class="ds-count" id="ds-count"></span>
       <div class="search-field ds-search">
         <span class="search-glyph" aria-hidden="true">⌕</span>
@@ -142,12 +153,12 @@
         <button class="section-tool-btn ds-dump-btn" id="ds-note-dump">📥 Dump Notes</button>
       </span>
       <span class="ds-tools" id="ds-tools-published" style="display:none">
-        <button class="section-tool-btn" id="ds-pub-refresh" title="Re-scan your partners folder">🔄 Refresh</button>
+        <button class="section-tool-btn" id="ds-pub-refresh" title="Re-scan the partners folder">🔄 Refresh</button>
       </span>
     </div>
 
     <div id="ds-view-projects">
-      <div class="ds-note">Click a card to open its folder in Explorer · ▶ plays the newest build · 📋 opens the dev log</div>
+      <div class="ds-note">Click a card to open its folder</div>
       <div id="ds-grid" class="ds-grid"></div>
       <div id="ds-hidden-sec" style="display:none">
         <div class="section-label ds-hidden-label">🙈 Hidden</div>
@@ -174,7 +185,7 @@
   </div>
   <div id="favorites-section">
     <div class="section-label">⭐ Favorites</div>
-    <div class="recent-row-scroll"><div class="recent-row" id="favorites-row"></div></div>
+    <div class="recent-row" id="favorites-row"></div>
   </div>
   <div id="recently-played">
     <div class="section-label">🕐 Recently Played</div>
@@ -307,15 +318,16 @@
 <!-- Add Game Modal -->
 <div id="add-modal">
   <div class="modal-backdrop" id="add-backdrop"></div>
-  <div class="add-modal-box">
-    <div class="add-modal-header"><h2>+ Import Game</h2><button class="modal-close" id="add-close">✕</button></div>
-    <div class="add-modal-layout">
-      <div class="add-modal-sidebar">
-        <div id="add-cover-preview"></div>
-        <button class="add-customize-btn" id="add-customize-cover-btn">🎨 Customize Cover</button>
-      </div>
-      <div class="add-modal-body">
-        <div class="field-group"><div class="field-label">Game File (.html)</div><div class="file-pick-row"><div class="file-pick-path" id="add-file-path">No file selected…</div><button class="file-pick-btn" id="add-file-btn">Browse…</button></div></div>
+  <div class="pop add-modal-box">
+    <button class="modal-close" id="add-close" aria-label="Close">✕</button>
+    <div class="pop-side">
+      <div class="pop-cover" id="add-cover-preview"></div>
+      <button class="cvs-btn cvs-btn-quiet" id="add-customize-cover-btn">Design cover</button>
+    </div>
+    <div class="pop-main">
+      <h2>Import Game</h2>
+      <div class="pop-body">
+        <div class="field-group"><div class="field-label">Game file</div><button class="field-input file-pick" id="add-file-btn"><span id="add-file-path">No file selected…</span><b>Browse</b></button></div>
         <div class="field-group"><div class="field-label">Title</div><input type="text" class="field-input" id="add-title" placeholder="My Awesome Game"></div>
         <div class="field-group"><div class="field-label">Description</div><textarea class="field-input" id="add-desc" placeholder="Brief description…"></textarea></div>
         <div class="field-group"><div class="field-label">Tags</div>
@@ -325,109 +337,90 @@
           </div>
         </div>
       </div>
+      <div class="pop-foot"><button class="cvs-btn cvs-btn-quiet" id="add-cancel">Cancel</button><button class="cvs-btn cvs-btn-main" id="add-confirm">Add Game</button></div>
     </div>
-    <div class="add-modal-footer"><button class="btn-cancel" id="add-cancel">Cancel</button><button class="btn-save" id="add-confirm">Add Game</button></div>
   </div>
 </div>
 <!-- Cover Design Modal -->
 <div id="cover-modal">
   <div class="modal-backdrop" id="cover-backdrop"></div>
-  <div class="cover-modal-box">
-    <div class="cover-modal-header">
-      <h2 id="cover-modal-title">Choose Cover</h2>
-      <button class="modal-close" id="cover-close">✕</button>
+
+  <!-- Cover picker (list mode): every cover side by side, the picked one large. -->
+  <div class="cvs" id="cvs">
+    <div class="cvs-ambient" id="cvs-ambient"></div>
+    <h2 class="cvs-game" id="cvs-game"></h2>
+    <button class="modal-close" id="cvs-close" aria-label="Close">✕</button>
+    <div class="cvs-stage" id="cv-cover-list"></div>
+    <div class="cvs-info" id="cvs-info"></div>
+    <div class="cvs-actions">
+      <button id="cvs-delete" class="cvs-btn cvs-btn-quiet">Delete</button>
+      <button id="cover-choose" class="cvs-btn cvs-btn-main">Equip</button>
+      <button id="cv-add-new" class="cvs-btn cvs-btn-quiet">+ New cover</button>
     </div>
-    <div class="cover-modal-body">
+  </div>
 
-      <!-- Left: cover preview -->
-      <div class="cover-preview-wrap">
-        <div id="cover-preview-svg"></div>
-        <div id="cover-original-img" style="display:none"></div>
-        <div id="cover-preview-label" style="font-size:.72em;color:var(--text);margin-top:6px;text-align:center;">Design Preview</div>
-        <button id="cover-save" class="cv-cover-btn cv-cover-btn-primary" style="display:none;width:100%;margin-top:8px;">💾 Save Cover</button>
-        <button id="cover-restore" class="cv-cover-btn cv-cover-btn-ghost" style="display:none;width:100%;">↩ Restore Default</button>
-      </div>
-
-      <!-- Right: controls -->
-      <div class="cover-controls">
-
-        <!-- Cover list UI (shown for all games opened from a card) -->
-        <div id="cv-list-ui" style="display:none">
-          <div class="cv-list" id="cv-cover-list"></div>
-          <button id="cv-add-new" class="cv-add-new-btn">＋ Add new</button>
-          <div class="cv-native-actions">
-            <button id="cover-choose" class="cv-cover-btn cv-cover-btn-primary">✓ Choose Cover</button>
-            <button id="cover-list-cancel" class="cv-cover-btn cv-cover-btn-ghost">Cancel</button>
-          </div>
-        </div>
-
-        <!-- Imported game UI -->
-        <div id="cv-imported-ui">
+  <!-- Cover designer -->
+  <div class="pop cover-modal-box">
+    <button class="modal-close" id="cover-close" aria-label="Close">✕</button>
+    <div class="pop-side"><div class="pop-cover" id="cover-preview-svg"></div></div>
+    <div class="pop-main">
+      <h2>Design Cover</h2>
+      <div class="pop-body">
           <div class="cv-tabs">
-            <button class="cv-tab active" data-tab="design">🎨 Design</button>
-            <button class="cv-tab" data-tab="image">🖼️ Image</button>
-            <button class="cv-tab" data-tab="title">✏️ Title</button>
+            <button class="cv-tab active" data-tab="design">Design</button>
+            <button class="cv-tab" data-tab="image">Image</button>
+            <button class="cv-tab" data-tab="title">Title</button>
           </div>
 
           <!-- Design panel -->
-          <div id="cv-design-panel">
-            <div class="ctrl-group">
-              <div class="ctrl-label">Colors</div>
+          <div class="cv-panel" id="cv-design-panel">
+            <div class="field-group">
+              <div class="field-label">Colors</div>
               <div class="color-row">
-                <div class="color-swatch"><input type="color" id="cv-bg" value="#329632"><div>Background</div></div>
-                <div class="color-swatch"><input type="color" id="cv-line" value="#000000"><div>Pattern</div></div>
-                <div class="color-swatch"><input type="color" id="cv-title" value="#FFD700"><div>Title</div></div>
+                <label class="color-swatch"><input type="color" id="cv-bg" value="#329632">Background</label>
+                <label class="color-swatch"><input type="color" id="cv-line" value="#000000">Pattern</label>
+                <label class="color-swatch"><input type="color" id="cv-title" value="#FFD700">Title</label>
               </div>
             </div>
-            <div class="ctrl-group">
-              <div class="ctrl-label">Pattern</div>
+            <div class="field-group">
+              <div class="field-label">Pattern</div>
+              <!-- openDesigner draws each button's own pattern into it, in the picked colours. -->
               <div class="pattern-grid" id="cv-patterns">
-                <button class="pattern-btn active" data-pattern="lines">Lines</button>
-                <button class="pattern-btn" data-pattern="grid">Grid</button>
-                <button class="pattern-btn" data-pattern="dots">Dots</button>
-                <button class="pattern-btn" data-pattern="scanlines">Scan</button>
-                <button class="pattern-btn" data-pattern="waves">Waves</button>
-                <button class="pattern-btn" data-pattern="diamonds">Diamonds</button>
-                <button class="pattern-btn" data-pattern="hexagons">Hex</button>
-                <button class="pattern-btn" data-pattern="triangles">Triangles</button>
-                <button class="pattern-btn" data-pattern="circuit">Circuit</button>
+                <button class="pattern-btn active" data-pattern="lines" title="Lines"></button>
+                <button class="pattern-btn" data-pattern="grid" title="Grid"></button>
+                <button class="pattern-btn" data-pattern="dots" title="Dots"></button>
+                <button class="pattern-btn" data-pattern="scanlines" title="Scanlines"></button>
+                <button class="pattern-btn" data-pattern="waves" title="Waves"></button>
+                <button class="pattern-btn" data-pattern="diamonds" title="Diamonds"></button>
+                <button class="pattern-btn" data-pattern="hexagons" title="Hexagons"></button>
+                <button class="pattern-btn" data-pattern="triangles" title="Triangles"></button>
+                <button class="pattern-btn" data-pattern="circuit" title="Circuit"></button>
               </div>
             </div>
-            <div class="ctrl-group">
-              <div class="ctrl-label">Icon</div>
-              <div class="icon-pick-row">
-                <span id="cv-icon-display">🎮</span>
-                <button class="cv-tab" id="cv-icon-btn" style="flex:0;padding:5px 12px;">Change ▾</button>
-              </div>
+            <div class="field-group">
+              <div class="field-label">Icon</div>
+              <button class="field-input icon-pick" id="cv-icon-btn"><span id="cv-icon-display">🎮</span><b>Change</b></button>
               <div id="emoji-panel"></div>
             </div>
           </div>
 
           <!-- Image panel -->
-          <div id="cv-image-panel" style="display:none">
-            <div class="ctrl-group">
-              <div class="ctrl-label">Cover Image</div>
-              <div class="cv-image-upload-area" id="cv-image-drop">
-                <img id="cv-image-preview" style="display:none;max-width:100%;border-radius:6px;">
-                <div id="cv-image-placeholder">
-                  <div class="cv-image-icon">🖼️</div>
-                  <div class="cv-image-hint">Click to upload an image</div>
-                </div>
-              </div>
-              <button id="cv-image-change-btn" class="cv-cover-btn cv-cover-btn-ghost" style="display:none;margin-top:6px;">📁 Change Image</button>
-              <input type="file" id="cv-image-input" accept="image/*" style="display:none">
-            </div>
+          <div class="cv-panel" id="cv-image-panel" style="display:none">
+            <button class="cv-image-upload-area" id="cv-image-drop">
+              <img id="cv-image-preview" style="display:none" alt="">
+              <span id="cv-image-placeholder">Choose an image</span>
+            </button>
+            <button id="cv-image-change-btn" class="cvs-btn cvs-btn-quiet" style="display:none">Change image</button>
+            <input type="file" id="cv-image-input" accept="image/*" style="display:none">
           </div>
 
           <!-- Title panel -->
-          <div id="cv-title-panel" style="display:none">
-            <div class="ctrl-group">
-              <div class="cv-title-toggle-row">
-                <label class="cv-toggle-label"><input type="checkbox" id="cv-show-title" checked> Show Title Text</label>
-              </div>
-              <div id="cv-title-opts">
-                <div class="ctrl-label" style="margin-top:10px;">Font</div>
-                <select class="cv-select" id="cv-title-font">
+          <div class="cv-panel" id="cv-title-panel" style="display:none">
+            <label class="cv-switch"><input type="checkbox" id="cv-show-title" checked>Show title</label>
+            <div id="cv-title-opts">
+              <div class="field-group">
+                <div class="field-label">Font</div>
+                <select class="field-input" id="cv-title-font">
                   <option value="Arial Black">Arial Black</option>
                   <option value="Impact">Impact</option>
                   <option value="Georgia">Georgia</option>
@@ -443,27 +436,29 @@
                   <option value="Brush Script MT">Brush Script</option>
                   <option value="Copperplate">Copperplate</option>
                 </select>
-                <div class="ctrl-label" style="margin-top:10px;">Size <span id="cv-title-size-label" class="cv-range-val">Auto</span></div>
-                <input type="range" class="cv-range" id="cv-title-size" min="0" max="80" step="2" value="0">
-                <div class="ctrl-label" style="margin-top:10px;">Letter Spacing <span id="cv-spacing-label" class="cv-range-val">3</span></div>
-                <input type="range" class="cv-range" id="cv-title-spacing" min="0" max="20" step="1" value="3">
-                <div class="ctrl-label" style="margin-top:10px;">Color</div>
-                <input type="color" id="cv-title-color" value="#FFD700">
-                <div class="cv-style-checks" style="margin-top:10px;">
-                  <label class="cv-toggle-label"><input type="checkbox" id="cv-title-uppercase" checked> Uppercase</label>
-                  <label class="cv-toggle-label"><input type="checkbox" id="cv-title-shadow" checked> Shadow</label>
-                  <label class="cv-toggle-label"><input type="checkbox" id="cv-title-shade" checked> Text Shading</label>
-                </div>
+              </div>
+              <div class="field-group">
+                <div class="field-label">Color</div>
+                <input type="color" id="cv-title-color" value="#FFD700" aria-label="Title color">
+              </div>
+              <div class="field-group">
+                <div class="field-label">Size <span id="cv-title-size-label">Auto</span></div>
+                <input type="range" id="cv-title-size" min="0" max="80" step="2" value="0">
+              </div>
+              <div class="field-group">
+                <div class="field-label">Letter spacing <span id="cv-spacing-label">3</span></div>
+                <input type="range" id="cv-title-spacing" min="0" max="20" step="1" value="3">
+              </div>
+              <div class="cv-switches">
+                <label class="cv-switch"><input type="checkbox" id="cv-title-uppercase" checked>Uppercase</label>
+                <label class="cv-switch"><input type="checkbox" id="cv-title-shadow" checked>Shadow</label>
+                <label class="cv-switch"><input type="checkbox" id="cv-title-shade" checked>Text shading</label>
               </div>
             </div>
           </div>
-
-          <div class="cv-native-actions" id="cv-designer-actions" style="display:none">
-            <button id="cover-design-back" class="cv-cover-btn cv-cover-btn-ghost">← Back to list</button>
-          </div>
-        </div><!-- /cv-imported-ui -->
-      </div><!-- /cover-controls -->
-    </div><!-- /cover-modal-body -->
+      </div><!-- /pop-body -->
+      <div class="pop-foot"><button class="cvs-btn cvs-btn-quiet" id="cover-design-back">Back</button><button class="cvs-btn cvs-btn-main" id="cover-save">Save Cover</button></div>
+    </div><!-- /pop-main -->
   </div><!-- /cover-modal-box -->
 </div><!-- /cover-modal -->
 
@@ -590,7 +585,7 @@
       </div>
       <div class="fb-body">
         <div class="fb-note">Please send any and all feedback or bug reports — about the launcher <em>or any of the games</em>. Big or small, it all helps! No detail is too minor.</div>
-        <textarea id="fb-message" class="fb-textarea" placeholder="What's on your mind? Bugs, ideas, things that broke, things you love…"></textarea>
+        <textarea id="fb-message" class="fb-textarea" maxlength="10000" placeholder="What's on your mind? Bugs, ideas, things that broke, things you love…"></textarea>
         <div class="fb-status" id="fb-submit-status"></div>
         <button id="fb-send" class="fb-send-btn">Send Feedback</button>
         <!-- Owner-key entry: hidden by default. Revealed ONLY by the secret
@@ -713,6 +708,19 @@
       <button class="ds-btn" data-ds-close>Cancel</button>
       <button class="ds-btn ds-btn-primary" id="ds-log-save">✓ Save Log</button>
     </div>
+  </div>
+</div>
+
+<!-- ── Dev Shelf: a project's tools (the shortcuts in its _open/ folder) ── -->
+<div id="ds-tools-modal" class="ds-modal">
+  <div class="modal-backdrop" data-ds-close></div>
+  <div class="ds-modal-box ds-modal-box-xs">
+    <button class="modal-close" data-ds-close>✕</button>
+    <div class="ds-modal-head">
+      <span class="ds-modal-emoji" id="ds-tools-emoji">🧰</span>
+      <div class="ds-modal-title" id="ds-tools-title"></div>
+    </div>
+    <div class="ds-modal-body ds-tool-list" id="ds-tools-list"></div>
   </div>
 </div>
 
@@ -861,11 +869,15 @@
     </div>
     <div class="ds-modal-body">
       <ol class="ds-onb-steps">
-        <li><b>Name it</b> and, if you have one, <b>attach a cover</b> image.</li>
+        <li><b>Pick the game</b>, name it and, if you have one, <b>attach a cover</b> image.</li>
         <li><b>Copy the prompt</b> below and give it to your Claude in this repo. It produces the stats, achievements, description, tags, cover and the Pickle Arcade integration, in a new draft folder.</li>
-        <li><b>Review it.</b> Your Claude stops at ONBOARDING-PREVIEW.md. The draft shows on the 🚀 Published tab: Build &amp; play it, and ask your Claude for any changes.</li>
+        <li><b>Review it.</b> Your Claude stops at ONBOARDING-PREVIEW.md. The draft shows on the 🚀 My Games tab: Build &amp; play it, and ask your Claude for any changes.</li>
         <li><b>Send it.</b> When you're happy, click <b>Send onboarding request</b> on the draft's card. Nic reviews the pull request.</li>
       </ol>
+      <label class="ds-field">
+        <span class="ds-field-label">Game</span>
+        <select id="ds-onb-pick"></select>
+      </label>
       <label class="ds-field">
         <span class="ds-field-label">Game title</span>
         <input type="text" id="ds-onb-name" maxlength="80" placeholder="What players will see on the card">

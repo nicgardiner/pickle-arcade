@@ -8,6 +8,7 @@
 - [ ] Live-test the library room browser (app ↔ app, app ↔ website)
 
 ## Done
+- 2026-12-23 — music no longer stutters when the PC is busy (`patch.mjs`, "audio stutter" block)
 - 2026-10-03 — source of truth moved here from Nic's private `_dev/blackout/` (partner portal); `node partners/build.mjs jertal blackout` reproduces the shipped `blackout.html` byte-for-byte
 - 2026-10-03 — library room browser (LobbySDK discovery only): the radio TV has Room visibility (PUBLIC default / PRIVATE, session only) and OPEN ROOMS (refetched at most every 8 s while the radio is drawn); a public, non-full host advertises its bare code under `blackout`
 - 2026-10-02 — three.js r128 + its six post-processing files load from the library's `./vendor/three-0.128.0/` (starts offline); PeerJS stays on cdnjs (online play only)
@@ -37,4 +38,4 @@ Every replacement in `patch.mjs` must match exactly once or it throws and names 
 - Pause: your Esc pause menu is kept; **P cycles the pixel size**, so it is not bound to pause. Audio sliders untouched.
 
 Achievement / stat ids must stay in step with `entry.json` (`npm test` checks both directions).
-Nic's Electron harness + cover pipeline for this game stayed in his `_dev/blackout/` (it needs his local static server).
+Nic's Electron harness + cover pipeline for this game is in `work/` on his machine (not committed) (it needs his local static server).

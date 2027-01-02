@@ -1,13 +1,14 @@
 # black_knight_16 — Dev Log
 
-**Status:** 2.0 sent to Nic as a normal bundled game (no longer an external release asset). Waiting for review.
+**Status:** 2.0 is merged: a normal bundled game, on the website and in the next launcher update.
 
 ## Now
 
 ## Next
-- [ ] After Nic merges: sync the fork and play one run in the real launcher
+- [ ] Sync the fork before the next change (Nic's side touched the build: see Done, 2027-01-01)
 
 ## Done
+- 2027-01-01 — (Nic's side) Test menu left the player's game and moved to its own page: `npm run dev`. Loading screen added (`splash.html`). Played a fight in the real launcher: stats and achievements arrive
 - 2026-12-30 — Back to a normal bundled game, now that it is small enough: ships as `black_knight.html`, `external`/`download` dropped from entry.json, `patch.mjs` added, `get-current.mjs` removed
 - 2026-12-30 — **2.0**, rebuilt from a clean source project in `source/` (see README.md):
   - Look: parchment, gold and crimson over brightened floor art, much larger text that scales with the window, drawn icons, numbers and hits shown on the fighters instead of a combat log. Story, mystery and card text cut to short lines, EN and PT-BR.
@@ -21,4 +22,4 @@
 
 ## Notes
 Balance numbers come from a bot (a small look-ahead player), so read them as a comparison between options, not as real players' win rates.
-Test menu: Ctrl+Shift+D (jump to any fight or room).
+Test menu: `npm run dev`, then Ctrl+Shift+D in `work/black-knight-dev.html` (jump to any fight or room). Not in the player's game.

@@ -97,6 +97,7 @@ button:focus-visible,.roster-card:focus-visible{outline:0.1875rem solid #fff;out
 @keyframes tsHop{0%,100%{transform:translateY(0) scale(1)}35%{transform:translateY(-1.5rem) scale(1.12,.92) rotate(-8deg)}70%{transform:translateY(0) scale(.92,1.08)}}
 .title-menu{display:flex;flex-direction:column;gap:0.875rem;align-items:center;animation:riseIn .5s var(--ease-out) .55s both}
 .title-menu-row{display:flex;gap:0.625rem;justify-content:center;flex-wrap:wrap}
+.title-menu-row .menu-btn{min-width:11.5rem}
 .title-foot{font-size:0.6875rem;font-weight:700;color:rgba(255,255,255,.5);letter-spacing:0.04em;animation:riseIn .5s var(--ease-out) .7s both}
 /* Tactile menu button: gradient face on a solid lip that the press pushes into. */
 .menu-btn{--c1:#ffe36e;--c2:#ffb41f;--cd:#a8650a;--ct:var(--ink);--cg:rgba(255,190,40,.45);
@@ -749,9 +750,88 @@ kbd{display:inline-block;font-family:var(--font-pixel);font-size:0.5rem;line-hei
 .set-row input[type=range]:active::-webkit-slider-thumb{transform:scale(1.2)}
 .set-row input[type=range]:focus-visible{outline:0.125rem solid #fff;outline-offset:0.375rem}
 .set-hint{font-size:0.6875rem;font-weight:700;color:var(--soft)}
+/* gamepad: html.pc-padok = pad connected, html.pc-pad = pad in use */
+html.pc-pad .pf{outline:0.1875rem solid var(--gold);outline-offset:0.1875rem;filter:brightness(1.12)}
+html.pc-pad .key-chip{display:none}
+.pdo,html.pc-pad .kbo{display:none}
+html.pc-pad .pdo{display:inline}
+#instr-controls[data-ctl=pad] .ctl-kb,#instr-controls:not([data-ctl=pad]) .ctl-pad,#instr-controls.pvp .ctl-solo{display:none}
+#instr-controls .ctl-row{display:flex;gap:0.5rem;justify-content:center;margin-top:0.75rem}
+html:not(.pc-padok) #instr-controls .ctl-row{display:none}
+#instr-controls .ctl-row .on{--c1:#ffd93b;--c2:#ffb300;--ct:#1a1440}
 </style>
 </head>
 <body>
+<!-- SPLASH (generated: _dev/splash) -->
+<style>
+#splash { --s: clamp(7px, min(1vw, 1.7778vh), 40px); position: fixed; inset: 0; z-index: 2147483000; overflow: hidden; cursor: none; display: grid; place-items: center; transform: none; font: 400 var(--s)/1 system-ui, sans-serif; background: radial-gradient(circle at 50% 50%, #4b3bc0, #1c1964 80%); }
+#splash * { box-sizing: border-box; margin: 0; padding: 0; }
+#splash .sp-box { position: relative; font-size: calc(var(--s) * 1.5); }
+#splash .sp-box * { position: absolute; display: block; max-width: none; max-height: none; min-width: 0; overflow: visible; }
+#splash .sp-by { position: absolute; left: 0; right: 0; top: 66%; text-align: center; white-space: nowrap; font: 600 max(16px, calc(var(--s) * 1.35))/1.2 system-ui, sans-serif; }
+#splash.go { animation: sp-out .22s ease-in both; }
+@keyframes sp-out { to { opacity: 0; } }
+@keyframes sp-spin { to { transform: rotate(1turn); } }
+@keyframes sp-bob { 0%, 100% { transform: translateY(.3em); } 50% { transform: translateY(-.3em); } }
+@keyframes sp-blink { 50% { opacity: .15; } }
+#splash .sp-ba{transform-origin:50% 96%;animation:spk-ro 1.5s ease-in-out infinite}
+@keyframes spk-ro{0%,40%,100%{transform:none}10%{transform:rotate(-20deg)}20%{transform:rotate(16deg)}30%{transform:rotate(-9deg)}}
+</style>
+<div id="splash" data-min="500" data-out="230" role="status" aria-label="Loading"><div class="sp-box" style="width:6em;height:6.4em"><i class="sp-sw" style="left:0.8em;top:5.6em;width:4.4em;height:0.6em;background:rgba(0,0,0,.3);border-radius:50%"></i><svg class="sp-ba" viewBox="0 0 50 50" style="left:0.5em;top:0.6em;width:5em;height:5em;"><g stroke="#17152e" stroke-width="3" stroke-linejoin="round" stroke-linecap="round"><circle cx="25" cy="25" r="22" fill="#f7f7fb" /><path d="M3 25A22 22 0 0 1 47 25Z" fill="#f0483e" /><path d="M3 25H47" fill="none" /><circle cx="25" cy="25" r="6.5" fill="#fff" /></g><ellipse cx="17" cy="12" rx="6" ry="3" fill="#ff9d92" transform="rotate(-30 17 12)"/></svg></div></div>
+<script>
+// Loading screen core (same in every game; source: _dev/splash/core.js). The markup above is on screen from the first
+// paint and lifts by itself once the page has loaded and drawn a few frames (data-on="selector": also wait for that element;
+// data-manual: the game calls SPLASH.done()). CSS animations named sp-load* are progress: done() runs them quickly to their
+// end, adds .go (the fade), then removes everything after data-out ms. Any key, click or pad button skips the data-min
+// wait. While it is up no key, click or pad button reaches the game.
+window.SPLASH = (() => {
+  const el = document.getElementById('splash'), RUN = 200, eat = ['keydown', 'keyup', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend', 'wheel'];
+  let t0 = performance.now(), ready = false, skipped = false, going = false, loaded = false, n = 0, held = false, modal = null;
+  // Outside <body> (some games move everything in it into a scaled stage) and in the top layer (nothing draws above it).
+  const raise = () => { if (!el.showPopover) return; el.popover = 'manual'; if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); };
+  el.style.cssText += ';width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;padding:0';
+  document.documentElement.append(el);
+  raise();
+  requestAnimationFrame(() => { t0 = performance.now(); });
+  const pads = navigator.getGamepads ? navigator.getGamepads.bind(navigator) : () => [], pressed = () => [...pads()].some((p) => p && p.buttons.some((b) => b.pressed));
+  navigator.getGamepads = () => (SP.up || (held && (held = pressed())) ? [] : pads());   // a button held through the lift counts once let go
+  const hush = (e) => { e.stopImmediatePropagation(); if (e.type === 'keydown' || e.type === 'pointerdown') SP.skip(); };
+  const end = () => { if (!SP.up) return; held = pressed(); SP.up = false; for (const t of eat) removeEventListener(t, hush, true); el.remove(); };
+  const go = () => {
+    if (going || !ready) return;
+    const wait = skipped ? 0 : t0 + +el.dataset.min - performance.now();
+    if (wait > 0) return void setTimeout(go, wait);
+    going = true;
+    let run = 0;
+    for (const a of el.getAnimations({ subtree: true })) {
+      const left = /^sp-load/.test(a.animationName) ? a.effect.getComputedTiming().endTime - a.currentTime : 0;
+      if (left > RUN) { a.updatePlaybackRate(left / RUN); run = RUN; }
+    }
+    setTimeout(() => {
+      el.classList.add('go');
+      setTimeout(end, +el.dataset.out);
+    }, run);
+  };
+  const SP = { up: true, skip() { skipped = true; go(); }, done() { if (ready) return; ready = true; go(); }, end };
+  for (const t of eat) addEventListener(t, hush, { capture: true, passive: false });
+  if ('manual' in el.dataset) addEventListener('error', () => { if (!ready) end(); });   // a game that failed to start can't call done()
+  addEventListener('load', () => { loaded = true; });
+  addEventListener('DOMContentLoaded', () => setTimeout(() => { loaded = true; }, 2500));   // offline, a web font can hold 'load' back
+  requestAnimationFrame(function tick() {
+    if (!SP.up) return;
+    requestAnimationFrame(tick);
+    const m = document.querySelector('dialog:modal');   // a <dialog> the game opened meanwhile went on top: go back over it
+    if (m && m !== modal) { modal = m; raise(); }
+    if (!skipped && pressed()) SP.skip();
+    if ('manual' in el.dataset || !loaded) return;
+    if (el.dataset.on && performance.now() - t0 < 15000 && !document.querySelector(el.dataset.on)) return;
+    if (++n > 4) SP.done();
+  });
+  return SP;
+})();
+</script>
+<script>for (let i = 0; i < 4; i++) document.write('<scr' + 'ipt src="data:text/javascript,' + i + '"></scr' + 'ipt>');</script>
+<!-- /SPLASH -->
 
 <!-- TITLE -->
 <div id="screen-title" class="screen active">
@@ -764,11 +844,10 @@ kbd{display:inline-block;font-family:var(--font-pixel);font-size:0.5rem;line-hei
     <button class="menu-btn big shine" id="title-play-btn" onclick="App._goOptions()">&#9654; Play</button>
     <div class="title-menu-row">
       <button class="menu-btn secondary" onclick="App._openTypeChart()">Type Chart</button>
-      <button class="menu-btn ghost" onclick="SFX.openSettings()">Settings</button>
-      <button class="menu-btn ghost" id="gl-exit-btn">Exit</button>
     </div>
+    <div class="title-menu-row"><button class="menu-btn ghost" onclick="SFX.openSettings()">Settings</button></div>
+    <div class="title-menu-row"><button class="menu-btn ghost" id="gl-exit-btn">Exit</button></div>
   </div>
-  <div class="title-foot">nintendo pls don't sue.</div>
 </div>
 
 <!-- OPTIONS SCREEN -->
@@ -781,7 +860,7 @@ kbd{display:inline-block;font-family:var(--font-pixel);font-size:0.5rem;line-hei
   <!-- Mode buttons -->
   <div class="opt-modes">
     <button id="opt-btn-pvp" onclick="App._selectMode('pvp')" class="opt-mode-btn" style="--mc:#58a9ff">
-      <span class="omb-icon">&#9876;&#65039;</span><span class="omb-name">2 Player Local</span><span class="omb-desc">Two players, one keyboard</span>
+      <span class="omb-icon">&#9876;&#65039;</span><span class="omb-name">2 Player Local</span><span class="omb-desc"><span class="kbo">Two players, one keyboard</span><span class="pdo">Two controllers, or pass one</span></span>
     </button>
     <button id="opt-btn-online" onclick="App._startOnline()" class="opt-mode-btn" style="--mc:#3ddc84">
       <span class="omb-icon">🌐</span><span class="omb-name">Online</span><span class="omb-desc">Battle a friend over the internet</span>
@@ -909,6 +988,18 @@ kbd{display:inline-block;font-family:var(--font-pixel);font-size:0.5rem;line-hei
         <div><b style="color:#ff9aa5">P2</b> <kbd>7</kbd><kbd>8</kbd><kbd>9</kbd> tier &nbsp; <kbd>I</kbd> High &nbsp; <kbd>K</kbd> Low &nbsp; <kbd>J</kbd> Recharge &nbsp; <kbd>L</kbd> Evade &nbsp; <kbd>U</kbd> cancel</div>
       </div>
       <p>High or Low always confirms your move — even Recharge and Evade — so nobody can tell what you picked.</p>
+      <p class="pdo"><b>Controllers:</b> with two, each player picks on their own side. With one, it passes to P2 once P1 locks in, and <kbd>B</kbd> hands it back.</p>
+    </div>
+    <div id="instr-controls" class="menu-card instr-card wide" style="--ic:#ffb347">
+      <div class="menu-label">🎮 Controls</div>
+      <div class="instr-keys ctl-kb">
+        <div><b>Mouse</b> click a move, then High or Low &nbsp; <kbd>Esc</kbd> pause &nbsp; <kbd>M</kbd> mute</div>
+        <div class="ctl-solo"><kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> tier &nbsp; <kbd>W</kbd> High &nbsp; <kbd>S</kbd> Low &nbsp; <kbd>A</kbd> Recharge &nbsp; <kbd>D</kbd> Evade &nbsp; <kbd>Q</kbd> cancel</div>
+      </div>
+      <div class="instr-keys ctl-pad">
+        <div><kbd>D-pad</kbd><kbd>L stick</kbd> pick &nbsp; <kbd>A</kbd> choose &nbsp; <kbd>B</kbd> back, cancel your lock-in &nbsp; <kbd>Menu</kbd> pause</div>
+      </div>
+      <div class="ctl-row"><button class="menu-btn ghost sm" id="ctl-kb">Keyboard &amp; mouse</button><button class="menu-btn ghost sm" id="ctl-pad">Controller</button></div>
     </div>
   </div>
 </div>
@@ -1053,6 +1144,17 @@ kbd{display:inline-block;font-family:var(--font-pixel);font-size:0.5rem;line-hei
     </div>
   </div>
 
+  <!-- Pause menu (Esc / P in battle) -->
+  <div class="result-overlay" id="pause-overlay" style="z-index:190">
+    <div class="result-title" id="pause-title" style="font-size:clamp(1rem,3vw,1.5rem);color:#fff">Paused</div>
+    <div class="modal-text" id="pause-hint"><span class="kbo">Esc</span><span class="pdo">B</span> to resume</div>
+    <div class="modal-btns" style="flex-direction:column;align-items:stretch;min-width:14rem">
+      <button class="menu-btn" onclick="App.resumePause()">Resume</button>
+      <button class="menu-btn secondary" onclick="SFX.openSettings()">Settings</button>
+      <button class="menu-btn danger" onclick="App.pauseQuit()">Quit to Menu</button>
+    </div>
+  </div>
+
   <!-- Countdown -->
   <div class="countdown-overlay" id="countdown-overlay">
     <div class="countdown-num" id="countdown-num">3</div>
@@ -1064,7 +1166,6 @@ kbd{display:inline-block;font-family:var(--font-pixel);font-size:0.5rem;line-hei
       <div class="turn-result-title" id="turn-result-title">Turn Result</div>
       <div class="turn-result-sides" id="turn-result-sides"></div>
       <div class="turn-result-outcome" id="turn-result-outcome"></div>
-      <div style="font-family:var(--font-pixel);font-size:0.375rem;color:var(--gray);margin-top:0.625rem;text-align:center">click or press any key to continue</div>
     </div>
   </div>
 
@@ -1097,7 +1198,6 @@ kbd{display:inline-block;font-family:var(--font-pixel);font-size:0.5rem;line-hei
     <div class="result-title" id="settings-title" style="font-size:clamp(0.875rem,2.6vw,1.25rem);color:#fff">Settings</div>
     <label class="set-row"><span>Volume</span><input type="range" id="set-vol" min="0" max="100" step="1" value="100" oninput="SFX.setVolume(this.value)" aria-label="Volume"><output id="set-vol-val">100</output></label>
     <label class="set-row"><span>Music</span><input type="range" id="set-mus" min="0" max="100" step="1" value="60" oninput="SFX.setMusic(this.value)" aria-label="Music volume"><output id="set-mus-val">60</output></label>
-    <div class="set-hint">Press <kbd>M</kbd> anytime to mute</div>
     <button class="menu-btn" onclick="SFX.closeSettings()">Done</button>
   </div>
 </div>
@@ -1175,7 +1275,7 @@ const SFX=(()=>{
   /* tone: oscillator voice. f/f2 pitch (slide), t wave type, d duration, v volume,
      a attack, at start offset, vib vibrato depth Hz, vibf vibrato rate, bus target */
   function tone(o){
-    if(muted||!ensure())return;
+    if((muted&&(!_songOut||o.bus!==_songOut))||!ensure())return; // the loop is still written while muted: unmuting finds it playing
     const t0=ctx.currentTime+(o.at||0);
     const d=o.d||0.1,v=o.v||0.15,a=o.a!=null?o.a:0.003;
     const osc=ctx.createOscillator();
@@ -1205,7 +1305,7 @@ const SFX=(()=>{
   }
   /* noise: filtered white-noise voice. type filter type, f/f2 cutoff (slide), q resonance */
   function noise(o){
-    if(muted||!ensure())return;
+    if((muted&&(!_songOut||o.bus!==_songOut))||!ensure())return;
     const t0=ctx.currentTime+(o.at||0);
     const d=o.d||0.15,v=o.v||0.15,a=o.a!=null?o.a:0.002;
     const src=ctx.createBufferSource();
@@ -1547,9 +1647,10 @@ const SFX=(()=>{
 
   /* ── Background music ──
      Two original loops written as data: 16 steps to the bar, chords as MIDI triads,
-     the lead as [step, midi, lengthInSteps]. A 25 ms timer schedules 120 ms ahead on
-     the audio clock, so tempo never follows the frame rate. Everything lands on
-     loopBus (the Music slider). The battle loop adds a busier layer while `tense`. */
+     the lead as [step, midi, lengthInSteps]. A 50 ms timer schedules 1.2 s ahead on
+     the audio clock, so tempo never follows the frame rate and a busy PC cuts no hole.
+     Each loop plays through its own _songOut into loopBus (the Music slider); changing
+     loop fades that gain, with the notes already written. The battle loop adds a busier layer while `tense`. */
   const SONGS={
     menu:{bpm:104,wave:'triangle',
       chords:[[48,52,55],[45,48,52],[53,57,60],[55,59,62],[48,52,55],[52,55,59],[53,57,60],[55,59,62]],
@@ -1581,10 +1682,10 @@ const SFX=(()=>{
       ]},
   };
   const _hz=m=>440*Math.pow(2,(m-69)/12);
-  let _song=null,_songName='',_songStep=0,_songNext=0,_songTimer=null,_tense=false;
+  let _song=null,_songName='',_songStep=0,_songNext=0,_songTimer=null,_songOut=null,_tense=false;
   function _playStep(s,i,at){
     const bar=Math.floor(i/16)%s.chords.length,st=i%16,ch=s.chords[bar],sd=60/s.bpm/4;
-    const L=o=>{o.bus=loopBus;o.at=at;return o;};
+    const L=o=>{o.bus=_songOut;o.at=at;return o;};
     if(s.kick[st]==='x'){tone(L({f:125,f2:42,t:'sine',d:0.13,v:0.2}));noise(L({type:'bandpass',f:3000,q:0.5,d:0.022,v:0.22}));tone(L({f:520,f2:240,t:'triangle',d:0.035,v:0.09}));} // click + knock carry the kick on laptop speakers
     if(s.snare[st]==='x'){noise(L({type:'bandpass',f:1900,q:0.7,d:0.08,v:0.075}));tone(L({f:220,f2:140,t:'triangle',d:0.05,v:0.05}));}
     if(s.hat[st]==='x'||(_tense&&s===SONGS.battle))noise(L({type:'highpass',f:7000,d:0.025,v:s.hat[st]==='x'?0.03:0.016}));
@@ -1607,10 +1708,11 @@ const SFX=(()=>{
   function _songTick(){
     if(!_song||!ensure())return;
     const now=ctx.currentTime;
+    if(!_songOut){_songOut=ctx.createGain();_songOut.connect(loopBus);}
     if(_songNext<=0)_songNext=now-_songNext+0.06;        // first tick: a negative value carries the start delay
-    else if(_songNext<now-0.3)_songNext=now+0.06;        // the timer was starved (hidden window): rejoin, don't burst
+    else if(_songNext<now)_songNext=now+0.06;        // the timer was starved (hidden window): rejoin, don't burst
     const sd=60/_song.bpm/4,total=_song.chords.length*16;
-    while(_songNext<now+0.12){
+    while(_songNext<now+1.2){
       _playStep(_song,_songStep,Math.max(0,_songNext-now));
       _songStep=(_songStep+1)%total;
       _songNext+=sd;
@@ -1618,8 +1720,9 @@ const SFX=(()=>{
   }
   function music(name,delay){
     if(name===_songName)return;
+    if(_songOut){const g=_songOut;_songOut=null;g.gain.setTargetAtTime(0,ctx.currentTime,0.03);setTimeout(()=>g.disconnect(),250);}
     _songName=name||'';_song=SONGS[name]||null;_songStep=0;_songNext=-(delay||0);
-    if(_song&&!_songTimer)_songTimer=setInterval(_songTick,25);
+    if(_song&&!_songTimer)_songTimer=setInterval(_songTick,50);
     if(!_song&&_songTimer){clearInterval(_songTimer);_songTimer=null;}
   }
   function musicStop(){music('');}
@@ -3531,7 +3634,7 @@ const App=(()=>{
     _ttHide();
     SFX.musicFor(id);
   }
-  function goTitle(){if(mode==='online'){mode='pvp';_resetOnlineNetState();if(window.LobbySDK){try{window.LobbySDK.closeLobby();}catch(e){}}}engine=null;p1Team=[];p2Team=[];SFX.ambientStop();Particles.stopAmbient();Particles.stopConfetti();_stopSdParticles();const co=document.getElementById('team-confirm-overlay');if(co)co.style.display='none';showScreen('title');renderTitleSprites()}
+  function goTitle(){if(mode==='online'){mode='pvp';_resetOnlineNetState();if(window.LobbySDK){try{window.LobbySDK.closeLobby();}catch(e){}}}engine=null;p1Team=[];p2Team=[];SFX.ambientStop();Particles.stopAmbient();Particles.stopConfetti();_stopSdParticles();_pauseReset();const co=document.getElementById('team-confirm-overlay');if(co)co.style.display='none';showScreen('title');renderTitleSprites()}
   let _typeChartFrom='title';
   function _openTypeChart(){
     SFX.uiOpen();
@@ -4128,6 +4231,8 @@ const App=(()=>{
     const title=document.getElementById('instr-title');
     if(pvpNote)pvpNote.style.display=m==='pvp'?'block':'none';
     if(title)title.textContent=m==='pvp'?'How to Play — 2 Player':'How to Play — vs Bot';
+    document.getElementById('instr-controls').classList.toggle('pvp',m==='pvp');   // P1 keys are in the 2-player card
+    setCtl(Pad.connected()?'pad':'kb');
     instrCb=cb;
   }
   function _instrContinue(){if(instrCb){SFX.uiBack();const cb=instrCb;instrCb=null;cb();}}
@@ -4275,12 +4380,48 @@ const App=(()=>{
   function cancelQuit(){
     SFX.uiBack();
     document.getElementById('quit-overlay').classList.remove('active');
+    if(paused)_pauseShown(true);
   }
   function doQuit(){
     SFX.uiBack();
     document.getElementById('quit-overlay').classList.remove('active');
     goTitle();
   }
+
+  /* ── Pause menu (Esc/P in battle). Offline it holds the resolve chain and the result screen
+     until Resume; online it is only a menu, the match keeps running for the other player. ── */
+  let paused=false;const _held=[];
+  function later(fn){if(paused&&mode!=='online')_held.push(fn);else fn();}
+  function _pauseShown(on){const el=document.getElementById('pause-overlay');if(el)el.classList.toggle('active',on);}
+  function _pauseReset(){paused=false;_held.length=0;_pauseShown(false);}
+  function openPause(){
+    if(paused||!engine||engine.phase==='gameover')return;
+    paused=true;SFX.uiOpen();
+    const on=mode==='online';
+    document.getElementById('pause-title').textContent=on?'Menu':'Paused';
+    document.getElementById('pause-hint').style.display=on?'none':'';
+    _pauseShown(true);
+  }
+  function resumePause(){
+    if(!paused)return;paused=false;SFX.uiBack();_pauseShown(false);
+    _held.splice(0).forEach(fn=>fn());
+  }
+  function pauseQuit(){_pauseShown(false);confirmQuit();}
+  window.addEventListener('keydown',e=>{
+    if(document.documentElement.dataset.screen!=='battle')return;
+    const act=id=>{const el=document.getElementById(id);return !!el&&el.classList.contains('active');};
+    const shown=id=>{const el=document.getElementById(id);return !!el&&el.style.display!==''&&el.style.display!=='none';};
+    if(act('settings-overlay')||['gl-exit-confirm','online-wait-overlay','online-dc-overlay','team-confirm-overlay'].some(shown))return;
+    const k=e.key;
+    if((k==='Escape'||k==='p'||k==='P')&&!e.ctrlKey&&!e.metaKey&&!e.altKey){
+      if(act('quit-overlay')){if(!e.repeat)cancelQuit();}
+      else if(paused){if(!e.repeat)resumePause();}
+      else if(!act('result-overlay')){if(!e.repeat)openPause();}
+      else return;
+      e.preventDefault();e.stopImmediatePropagation();return;
+    }
+    if((paused||act('quit-overlay'))&&k!=='m'&&k!=='M')e.stopImmediatePropagation(); // no battle keys under a menu (M still mutes)
+  },true);
 
   /* ── Battle init ── */
   function renderBattleInit(){
@@ -4289,7 +4430,7 @@ const App=(()=>{
     document.getElementById('turn-result-overlay').classList.remove('active');
     document.getElementById('countdown-overlay').classList.remove('active');
     const sdLabel=document.getElementById('sudden-death-label');if(sdLabel)sdLabel.classList.remove('active');
-    _stopSdParticles();
+    _stopSdParticles();_pauseReset();
     updateBattleUI();
     setLog('Battle start!');
     SFX.battleStart();
@@ -4376,7 +4517,7 @@ const App=(()=>{
         const k2=player==='p1'?{cancel:'Q'}:{cancel:'U'};
         inner+=`<div style="flex:1;display:flex;flex-direction:column;gap:0.5rem;justify-content:center;align-items:center">
           <div style="font-family:var(--font-pixel);font-size:0.5625rem;color:var(--green);text-align:center;padding:0.25rem">Locked in!</div>
-          <button style="font-family:var(--font-pixel);font-size:0.4375rem;background:rgba(231,76,60,.15);border:0.09375rem solid var(--red);color:var(--red2);border-radius:0.25rem;padding:0.375rem 0.75rem;cursor:pointer" onclick="App.unlockPlayer('${player}')">Cancel (${k2.cancel})</button>
+          <button style="font-family:var(--font-pixel);font-size:0.4375rem;background:rgba(231,76,60,.15);border:0.09375rem solid var(--red);color:var(--red2);border-radius:0.25rem;padding:0.375rem 0.75rem;cursor:pointer" onclick="App.unlockPlayer('${player}')">Cancel (<span class="kbo">${k2.cancel}</span><span class="pdo">B</span>)</button>
         </div>`;
       } else {
         inner+=`<div class="btn-locked-in" style="flex:1">Locked in!</div>`;
@@ -4740,7 +4881,7 @@ const App=(()=>{
     // online — chosen over an unlock message on purpose.
     if(mode==='online')return;
     const p=engine[player];
-    if(!p.lockedIn)return;
+    if(!p.lockedIn||engine.bothLockedIn())return;   // both in = the countdown has started; resolving a null action threw
     SFX.uiCancel();
     p.lockedIn=false;p.pendingAction=null;
     if(player==='p1')p1AtkSel=null;else p2AtkSel=null;
@@ -4812,6 +4953,130 @@ const App=(()=>{
   });
   document.addEventListener('keyup',e=>keysDown.delete(e.key));
 
+  /* ── Gamepad (standard mapping), polled on its own rAF so every screen and overlay works ──
+     D-pad / left stick move a highlight over the top layer's controls (in battle only the LOCAL
+     seat's move panel: online that is this machine's seat, never the remote one; 2-player local:
+     with two pads the lower-index one plays P1 and the next P2 (a second instance, slot 1), with
+     one pad it plays P1 and passes to P2 once P1 locks in). A clicks it — the exact path the mouse takes. B = back (an Escape key; in battle it cancels
+     your lock-in), Menu = Escape (pause in battle). Ranges: left / right set them. A button held
+     across a layer change, and a direction held when a layer opens, do nothing until released.
+     html.pc-padok = a pad is connected, html.pc-pad = the pad is the device in use. */
+  const LAYERS=['lsdk-overlay','gl-exit-confirm','settings-overlay','team-confirm-overlay','online-dc-overlay','online-wait-overlay',
+    'turn-history-popup','quit-overlay','pause-overlay','result-overlay','roster-overlay','team-picker-overlay','turn-result-overlay'];
+  const PAD_DEF={'screen-title':'#title-play-btn','screen-options':'.opt-mode-btn','screen-roster':'#roster-grid [onclick]',
+    'roster-overlay':'#roster-overlay-grid [onclick]','team-confirm-overlay':'#team-confirm-ok'};
+  function setCtl(c){
+    const card=document.getElementById('instr-controls');if(!card)return;card.dataset.ctl=c;
+    document.getElementById('ctl-kb').classList.toggle('on',c==='kb');document.getElementById('ctl-pad').classList.toggle('on',c==='pad');
+  }
+  const padList=()=>{const out=[];for(const g of (navigator.getGamepads?navigator.getGamepads():[]))if(g&&g.connected)out.push(g);return out;};
+  const pvpTwoPads=l=>mode==='pvp'&&!!engine&&document.documentElement.dataset.screen==='battle'&&l.length>=2;
+  function makePad(slot){   // slot 0 = the pad that runs every screen; slot 1 = P2's pad in a 2-pad local battle
+    const REP0=380,REP=140,root=document.documentElement;
+    let prev=[],stale=new Set(),surf,cur=null,curKey=null,needNeutral=false,dirHeld=null,dirT=0,has=false;
+    const vis=el=>!!el&&el.getClientRects().length>0&&getComputedStyle(el).pointerEvents!=='none';
+    const key=el=>el.id||el.getAttribute('onclick');
+    const localSeat=()=>{
+      if(mode==='online')return onlineIsHost?'p1':'p2';
+      if(slot===1)return 'p2';
+      if(mode==='pvp'&&engine&&padList().length<2&&engine.p1.lockedIn)return 'p2';   // one pad: P1 locked in, pass it to P2
+      return 'p1';
+    };
+    function surface(){
+      for(const id of LAYERS){const el=document.getElementById(id);if(vis(el))return slot===1?null:el;}   // P2's pad sits out every overlay
+      return document.querySelector('.screen.active');
+    }
+    function items(){
+      if(!surf)return [];
+      const scope=surf.id==='screen-battle'?document.getElementById(localSeat()+'-panel'):surf;
+      if(!scope)return [];
+      return [...scope.querySelectorAll('button,input[type=range],[onclick]')]
+        .filter(el=>!el.disabled&&!el.classList.contains('disabled')&&el.getClientRects().length&&getComputedStyle(el).visibility!=='hidden');
+    }
+    function setCur(el){
+      if(cur===el)return;
+      const live=root.classList.contains('pc-pad');
+      if(cur){cur.classList.remove('pf');if(live&&cur.isConnected)cur.dispatchEvent(new MouseEvent('mouseleave'));}
+      cur=el;if(!el)return;curKey=key(el);el.classList.add('pf');
+      if(live){el.dispatchEvent(new MouseEvent('mouseenter'));el.scrollIntoView({block:'nearest',inline:'nearest'});}
+    }
+    function sync(){   // keep the highlight on the same control when a panel re-renders
+      const list=items();
+      if(cur&&list.includes(cur))return list;
+      const sel=surf&&PAD_DEF[surf.id];
+      setCur((curKey&&list.find(e=>key(e)===curKey))||(sel&&list.find(e=>e.matches(sel)))||list[0]||null);
+      return list;
+    }
+    function move(dx,dy){
+      const list=sync();
+      if(cur&&cur.type==='range'&&dx){cur.value=+cur.value+dx*5;cur.dispatchEvent(new Event('input',{bubbles:true}));return;}
+      let best=null,bs=1e9;
+      if(cur){
+        const a=cur.getBoundingClientRect(),ax=a.left+a.width/2,ay=a.top+a.height/2;
+        for(const el of list){
+          if(el===cur)continue;
+          const r=el.getBoundingClientRect(),vx=r.left+r.width/2-ax,vy=r.top+r.height/2-ay;
+          const along=vx*dx+vy*dy;if(along<=4)continue;
+          const inLine=dx?r.top<a.bottom&&r.bottom>a.top:r.left<a.right&&r.right>a.left;   // same row/column first
+          const s=along+Math.abs(vx*dy-vy*dx)*2+(inLine?0:1e4);if(s<bs){bs=s;best=el;}
+        }
+      }
+      if(best)setCur(best);else if(dy&&surf)surf.scrollBy(0,dy*120);   // nothing further: scroll (type chart, history)
+    }
+    function esc(){
+      const a=document.activeElement,t=a&&a!==document.body?a:document.body;
+      t.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',bubbles:true,cancelable:true}));
+    }
+    function back(){
+      if(!surf)return;
+      if(surf.id==='settings-overlay')SFX.closeSettings();
+      else if(surf.id==='turn-history-popup')surf.querySelector('button').click();
+      else if(surf.id==='lsdk-overlay'){const c=document.getElementById('lsdk-cancel-btn');if(c&&c.getClientRects().length)c.click();}   // the lobby has no Escape handler
+      else if(surf.id==='screen-battle'){const s=localSeat();
+        if(engine&&engine.phase==='input'){if(engine[s].lockedIn)unlockPlayer(s);else if(s==='p2'&&slot===0&&mode==='pvp')unlockPlayer('p1');}}   // lone pad on P2: B hands it back to P1
+      else esc();
+    }
+    function poll(){
+      requestAnimationFrame(poll);
+      const l=padList(),two=pvpTwoPads(l);
+      let p=null;
+      if(slot===1)p=two?l[1]:null;
+      else if(two)p=l[0];
+      else for(const g of l)if(!p||g.timestamp>p.timestamp)p=g;
+      if(slot===0&&!!p!==has){has=!!p;root.classList.toggle('pc-padok',has);if(!has)root.classList.remove('pc-pad');setCtl(has?'pad':'kb');}
+      if(!p){prev=[];if(cur)setCur(null);return;}
+      const b=p.buttons.map(x=>!!(x&&x.pressed));
+      if(!prev.length)b.forEach((v,i)=>{if(v)stale.add(i);});   // the press that wakes the pad does nothing
+      const ax=p.axes[0]||0,ay=p.axes[1]||0;
+      let ux=(b[15]?1:0)-(b[14]?1:0),uy=(b[13]?1:0)-(b[12]?1:0);
+      if(!ux&&!uy&&Math.hypot(ax,ay)>0.5){if(Math.abs(ax)>Math.abs(ay))ux=Math.sign(ax);else uy=Math.sign(ay);}
+      if(b.some(Boolean)||ux||uy)root.classList.add('pc-pad');
+      const s=surface();
+      if(s!==surf){surf=s;b.forEach((v,i)=>{if(v)stale.add(i);});needNeutral=true;dirHeld=null;curKey=null;setCur(null);}
+      if(!cur||!cur.isConnected||cur.disabled||(surf&&surf.id==='screen-battle'&&!cur.closest('#'+localSeat()+'-panel')))sync();   // the pad changed sides
+      for(const i of [...stale])if(!b[i])stale.delete(i);
+      const pv=prev;prev=b;const down=i=>b[i]&&!pv[i]&&!stale.has(i);
+      const now=performance.now();
+      if(needNeutral){if(!ux&&!uy)needNeutral=false;}
+      else if(!ux&&!uy)dirHeld=null;
+      else{const d=ux+','+uy;if(d!==dirHeld){dirHeld=d;dirT=now+REP0;move(ux,uy);}else if(now>=dirT){dirT=now+REP;move(ux,uy);}}
+      if(down(0)){if(cur)cur.click();else if(surf&&surf.id==='turn-result-overlay')surf.click();}
+      if(down(1))back();
+      if(down(9)&&surf)esc();
+    }
+    requestAnimationFrame(poll);
+    if(slot===1)return null;
+    let mx=null,my=null;
+    addEventListener('mousemove',e=>{
+      const moved=Math.abs(e.movementX||0)+Math.abs(e.movementY||0)>2||(mx!==null&&Math.abs(e.clientX-mx)+Math.abs(e.clientY-my)>2);
+      mx=e.clientX;my=e.clientY;if(moved)root.classList.remove('pc-pad');
+    },true);
+    addEventListener('keydown',e=>{if(e.isTrusted)root.classList.remove('pc-pad');},true);
+    for(const c of ['kb','pad'])document.getElementById('ctl-'+c).addEventListener('click',()=>{SFX.uiClick();setCtl(c);});
+    return{connected:()=>has};
+  }
+  const Pad=makePad(0);makePad(1);
+
   /* ── Both locked — countdown ── */
   function checkBothLocked(){
     // Online: transmit our lock-in exactly once per turn, BEFORE the both-locked
@@ -4838,7 +5103,7 @@ const App=(()=>{
     num.style.animation='none';num.offsetHeight;
     num.style.animation='countAnim 0.45s ease-out';
     overlay.classList.add('active');
-    setTimeout(()=>{overlay.classList.remove('active');executeResolution();},700);
+    setTimeout(()=>{overlay.classList.remove('active');later(executeResolution);},700);
   }
 
   /* ── Resolution ── */
@@ -4879,7 +5144,7 @@ const App=(()=>{
                  :ev.type==='flower_break'?500
                  :180;
       handleEvent(ev);
-      setTimeout(next,delay);
+      setTimeout(()=>later(next),delay);
     };next();
   }
 
@@ -5233,7 +5498,8 @@ const App=(()=>{
     else SFX.softTick();
 
     overlay.classList.add('active');
-    const dismiss=()=>{
+    const dismiss=e=>{
+      if(paused&&e&&e.type==='keydown')return;   // M (mute) still reaches here under the pause menu
       overlay.classList.remove('active');
       overlay.removeEventListener('click',dismiss);
       document.removeEventListener('keydown',dismiss);
@@ -5326,7 +5592,7 @@ const App=(()=>{
   function _stopSdParticles(){if(_sdRaf){cancelAnimationFrame(_sdRaf);_sdRaf=null;}}
   function afterResolution(){
     updateTurnHistory();
-    if(engine.phase==='gameover'){setTimeout(()=>showResult(),400);return}
+    if(engine.phase==='gameover'){setTimeout(()=>later(showResult),400);return}
     if(engine.phase==='suddendeath'){showSuddenDeath();return}
     if(engine.phase==='switching'){processSwitches();return}
     startInputPhase();
@@ -5481,10 +5747,11 @@ const App=(()=>{
         const animCls=VBOB_NAMES.has(name)?'pokemon-sprite-wrap vbob':'pokemon-sprite-wrap';
         return `<div style="width:5rem;height:5rem;display:flex;align-items:center;justify-content:center" class="${animCls}">${SPRITES[name]||''}</div>`;
       }).join('');
-      Particles.startConfetti();
     }
+    const localLost=(mode==='pve'&&engine.winner==='p2')||(mode==='online'&&engine.winner!==(onlineIsHost?'p1':'p2'));
+    if(engine.winner&&!localLost)Particles.startConfetti();
     SFX.musicStop();SFX.setTense(false);
-    if((mode==='pve'&&engine.winner==='p2')||(mode==='online'&&engine.winner!==(onlineIsHost?'p1':'p2')))SFX.defeat();else SFX.victory();
+    if(localLost)SFX.defeat();else SFX.victory();
     overlay.classList.add('active');
   
     // ── GameSDK integration ──
@@ -6206,7 +6473,7 @@ const App=(()=>{
     window.LobbySDK.openLobby();
   }
 
-  return{goTitle,startMode,rematch,confirmQuit,cancelQuit,doQuit,_rosterPick,_rosterUnpick,_rosterOverlayPick,_selAtk,_selDir,_selSpecial,_selRollout,_openHistory,_teamPickerPick,_instrContinue,unlockPlayer,_ttShow,_ttHide,_goOptions,_goOptionsKeepState,_setTeamSize,_optionsStartMode,_showHowToPlay,_selectMode,_selectArena,_optionsPlay,_setBotDiff,_setDraftMode,_randomTeam,_openTypeChart,_closeTypeChart,_altDraftFirst,_confirmSetFirst,_diceTooltipShow,_startOnline,_dcKeep,_dcTitle,_titleBall,
+  return{goTitle,startMode,rematch,confirmQuit,cancelQuit,doQuit,resumePause,pauseQuit,_rosterPick,_rosterUnpick,_rosterOverlayPick,_selAtk,_selDir,_selSpecial,_selRollout,_openHistory,_teamPickerPick,_instrContinue,unlockPlayer,_ttShow,_ttHide,_goOptions,_goOptionsKeepState,_setTeamSize,_optionsStartMode,_showHowToPlay,_selectMode,_selectArena,_optionsPlay,_setBotDiff,_setDraftMode,_randomTeam,_openTypeChart,_closeTypeChart,_altDraftFirst,_confirmSetFirst,_diceTooltipShow,_startOnline,_dcKeep,_dcTitle,_titleBall,
   // Debug/testing hook: read-only access to the live engine state
   _dbg:()=>({engine,mode})};
 })();

@@ -105,6 +105,14 @@
   #bigcount{font-size:120px;line-height:1}
   #submsg{font-size:30px;margin-top:4px}
   .controls{margin-top:20px;font-family:'Fredoka';font-weight:600;font-size:14px;color:var(--sea);opacity:.8;line-height:1.5}
+  /* ---------- Gamepad (html.ff-haspad = a pad is connected; .ff-ctl-pad = controls toggle on Controller) ---------- */
+  .pad-only, .ctl-pad, .ctl-toggle{display:none}
+  html.ff-haspad .pad-only{display:block}
+  html.ff-haspad .ctl-toggle{display:flex;margin-top:12px}
+  html.ff-haspad.ff-ctl-pad .ctl-pad{display:block}
+  html.ff-haspad.ff-ctl-pad .ctl-kb{display:none}
+  html:not(.ff-ctl-pad) #ctl-kb, html.ff-ctl-pad #ctl-pad{background:var(--sea);color:#fff;box-shadow:0 7px 0 #0d4f7c}
+  .ff-nav{outline:4px solid #ffb400 !important;outline-offset:4px;border-radius:14px}
 
 
   /* ---------- Survival HUD ---------- */
@@ -288,6 +296,76 @@ window.setUiScale();
 </script>
 </head>
 <body>
+<!-- SPLASH (generated: _dev/splash) -->
+<style>
+#splash { --s: clamp(7px, min(1vw, 1.7778vh), 40px); position: fixed; inset: 0; z-index: 2147483000; overflow: hidden; cursor: none; display: grid; place-items: center; transform: none; font: 400 var(--s)/1 system-ui, sans-serif; background: radial-gradient(circle at 50% 50%, #d9f1fb, #3a8bc2 80%); }
+#splash * { box-sizing: border-box; margin: 0; padding: 0; }
+#splash .sp-box { position: relative; font-size: calc(var(--s) * 1.5); }
+#splash .sp-box * { position: absolute; display: block; max-width: none; max-height: none; min-width: 0; overflow: visible; }
+#splash .sp-by { position: absolute; left: 0; right: 0; top: 66%; text-align: center; white-space: nowrap; font: 600 max(16px, calc(var(--s) * 1.35))/1.2 system-ui, sans-serif; }
+#splash.go { animation: sp-out .22s ease-in both; }
+@keyframes sp-out { to { opacity: 0; } }
+@keyframes sp-spin { to { transform: rotate(1turn); } }
+@keyframes sp-bob { 0%, 100% { transform: translateY(.3em); } 50% { transform: translateY(-.3em); } }
+@keyframes sp-blink { 50% { opacity: .15; } }
+#splash .sp-fo{transform-origin:50% 90%;animation:spk-fo 1.6s ease-in-out infinite}#splash .sp-pg{animation:spk-pg 1.6s ease-in-out infinite}
+@keyframes spk-fo{0%,100%{transform:rotate(-5deg)}50%{transform:rotate(5deg)}}@keyframes spk-pg{0%,100%{transform:translateX(-2.400em) rotate(8deg)}50%{transform:translateX(2.400em) rotate(-8deg)}}
+</style>
+<div id="splash" data-min="500" data-out="230" role="status" aria-label="Loading"><div class="sp-box" style="width:12em;height:8em"><i class="sp-fo" style="left:0em;top:0em;width:12em;height:8em;"><svg  viewBox="0 0 110 26" style="left:0.5em;top:5em;width:11em;height:2.6em;"><path d="M4 4L20 0H92L106 5L96 12H12Z" fill="#f8fdff" /><path d="M4 4L12 12L18 24H88L96 12L106 5L100 14L90 26H16L8 14Z" fill="#9ed3ee" /></svg><i class="sp-pg" style="left:4.2em;top:1.3em;width:3.4em;height:4.4em;"><svg  viewBox="0 0 34 44" style="left:0em;top:0em;width:3.4em;height:4.4em;"><path d="M17 1Q29 2 28 20Q31 40 17 40Q3 40 6 20Q5 2 17 1Z" fill="#22304a" /><ellipse cx="17" cy="27" rx="8.5" ry="12" fill="#fff" /><ellipse cx="17" cy="12" rx="7" ry="5.5" fill="#fff" /><circle cx="14" cy="11" r="1.4" fill="#16202f" /><circle cx="20" cy="11" r="1.4" fill="#16202f" /><path d="M14 14H20L17 18Z" fill="#ff9a3d" /><path d="M6 18L0 28L6 27ZM28 18L34 28L28 27Z" fill="#22304a" /><path d="M8 40H15V43H7ZM19 40H26L27 43H19Z" fill="#ff9a3d" /></svg></i></i></div></div>
+<script>
+// Loading screen core (same in every game; source: _dev/splash/core.js). The markup above is on screen from the first
+// paint and lifts by itself once the page has loaded and drawn a few frames (data-on="selector": also wait for that element;
+// data-manual: the game calls SPLASH.done()). CSS animations named sp-load* are progress: done() runs them quickly to their
+// end, adds .go (the fade), then removes everything after data-out ms. Any key, click or pad button skips the data-min
+// wait. While it is up no key, click or pad button reaches the game.
+window.SPLASH = (() => {
+  const el = document.getElementById('splash'), RUN = 200, eat = ['keydown', 'keyup', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend', 'wheel'];
+  let t0 = performance.now(), ready = false, skipped = false, going = false, loaded = false, n = 0, held = false, modal = null;
+  // Outside <body> (some games move everything in it into a scaled stage) and in the top layer (nothing draws above it).
+  const raise = () => { if (!el.showPopover) return; el.popover = 'manual'; if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); };
+  el.style.cssText += ';width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;padding:0';
+  document.documentElement.append(el);
+  raise();
+  requestAnimationFrame(() => { t0 = performance.now(); });
+  const pads = navigator.getGamepads ? navigator.getGamepads.bind(navigator) : () => [], pressed = () => [...pads()].some((p) => p && p.buttons.some((b) => b.pressed));
+  navigator.getGamepads = () => (SP.up || (held && (held = pressed())) ? [] : pads());   // a button held through the lift counts once let go
+  const hush = (e) => { e.stopImmediatePropagation(); if (e.type === 'keydown' || e.type === 'pointerdown') SP.skip(); };
+  const end = () => { if (!SP.up) return; held = pressed(); SP.up = false; for (const t of eat) removeEventListener(t, hush, true); el.remove(); };
+  const go = () => {
+    if (going || !ready) return;
+    const wait = skipped ? 0 : t0 + +el.dataset.min - performance.now();
+    if (wait > 0) return void setTimeout(go, wait);
+    going = true;
+    let run = 0;
+    for (const a of el.getAnimations({ subtree: true })) {
+      const left = /^sp-load/.test(a.animationName) ? a.effect.getComputedTiming().endTime - a.currentTime : 0;
+      if (left > RUN) { a.updatePlaybackRate(left / RUN); run = RUN; }
+    }
+    setTimeout(() => {
+      el.classList.add('go');
+      setTimeout(end, +el.dataset.out);
+    }, run);
+  };
+  const SP = { up: true, skip() { skipped = true; go(); }, done() { if (ready) return; ready = true; go(); }, end };
+  for (const t of eat) addEventListener(t, hush, { capture: true, passive: false });
+  if ('manual' in el.dataset) addEventListener('error', () => { if (!ready) end(); });   // a game that failed to start can't call done()
+  addEventListener('load', () => { loaded = true; });
+  addEventListener('DOMContentLoaded', () => setTimeout(() => { loaded = true; }, 2500));   // offline, a web font can hold 'load' back
+  requestAnimationFrame(function tick() {
+    if (!SP.up) return;
+    requestAnimationFrame(tick);
+    const m = document.querySelector('dialog:modal');   // a <dialog> the game opened meanwhile went on top: go back over it
+    if (m && m !== modal) { modal = m; raise(); }
+    if (!skipped && pressed()) SP.skip();
+    if ('manual' in el.dataset || !loaded) return;
+    if (el.dataset.on && performance.now() - t0 < 15000 && !document.querySelector(el.dataset.on)) return;
+    if (++n > 4) SP.done();
+  });
+  return SP;
+})();
+</script>
+<script>for (let i = 0; i < 4; i++) document.write('<scr' + 'ipt src="data:text/javascript,' + i + '"></scr' + 'ipt>');</script>
+<!-- /SPLASH -->
 <div id="game">
   <!-- Three.js canvas is injected here -->
 
@@ -355,6 +433,13 @@ window.setUiScale();
       <div class="field">
         <label>Mouse sensitivity — <span id="set-sens-val">1.0×</span></label>
         <input type="range" id="set-sens" min="20" max="300" value="100" />
+      </div>
+      <div class="pad-only">
+        <div class="field">
+          <label>Stick sensitivity — <span id="set-pad-sens-val">1.0×</span></label>
+          <input type="range" id="set-pad-sens" min="20" max="300" value="100" />
+        </div>
+        <div class="stack"><button class="btn ghost small" id="set-pad-invert">Invert look: Off</button></div>
       </div>
       <div class="stack"><button class="btn" id="settings-back">Back</button></div>
     </div>
@@ -516,7 +601,12 @@ window.setUiScale();
         <button class="btn ghost" id="pause-settings">Settings</button>
         <button class="btn ghost" id="pause-quit">Quit to menu</button>
       </div>
-      <div class="controls">WASD — move • Click — throw fish • Right-click — use pickup • Space — jump • Esc / P — pause</div>
+      <div class="controls ctl-kb">WASD — move • Click — throw fish • Right-click — use pickup • Space — jump • Esc / P — pause</div>
+      <div class="controls ctl-pad">Left stick — move • Right stick — look • RT — throw fish • LT — use pickup • A — jump • Menu — pause</div>
+      <div class="row ctl-toggle">
+        <button class="btn ghost small" id="ctl-kb">Keyboard &amp; mouse</button>
+        <button class="btn ghost small" id="ctl-pad">Controller</button>
+      </div>
     </div>
   </div>
 </div>
@@ -535,7 +625,7 @@ window.setUiScale();
   </div>
 </div>
 
-<script src="https://unpkg.com/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<script src="./vendor/peerjs-1.5.4/dist/peerjs.min.js"></script>
 <script type="importmap">
 { "imports": { "three": "./vendor/three-0.160.0/build/three.module.min.js" } }
 </script>
@@ -959,9 +1049,10 @@ const Audio = (() => {
   let musicOn=false, musicVolume=1.0, musicStep=0, phraseIdx=0, musicNext=0, musicTimer=null, musicGain=null;
   let form=[], fills=[], phrasesPlayed=0, roundsStarted=0, alert=false, surgeT=0, lastTemplate=-1;
   let pad=null;   // {oscs, level, duck, filt}
+  let songBus=null, alertBus=null;   // one song's own output (stopMusic fades it, with the notes already written) and its wave-alert layer
   const MUSIC_BASE=0.36;                    // music level at 100% (matches the old fixed gain)
   const M_STEP=0.107;                       // 16th-note at ~140 BPM
-  const M_LOOK=0.15;                        // scheduler lookahead (s)
+  const M_LOOK=1.2;                         // scheduler lookahead (s): a busy PC cuts no hole
   // each phrase = 32 sixteenths (Am·F·C·G unless noted), 0 = rest
   const M_PHRASES=[
     // A1 — main theme
@@ -1046,8 +1137,8 @@ const Audio = (() => {
     const lfoG=ctx.createGain(); lfoG.gain.value=480; lfo.connect(lfoG); lfoG.connect(filt.frequency); lfo.start();
     const oscs=[['sawtooth',-7],['sawtooth',7],['triangle',0]].map(([type,det])=>{
       const o=ctx.createOscillator(); o.type=type; o.detune.value=det; o.frequency.value=220; o.connect(filt); o.start(); return o; });
-    filt.connect(duck); duck.connect(level); level.connect(musicGain);
-    pad={oscs,level,duck,filt};
+    filt.connect(duck); duck.connect(level); level.connect(songBus);
+    pad={oscs,level,duck,filt,lfo};
   }
   function padChord(root,third,t,tr){
     const k=Math.pow(2,tr/12), r=root*2*k;
@@ -1059,26 +1150,26 @@ const Audio = (() => {
     const V=VARIANTS[form[phraseIdx%form.length]]||VARIANTS.base;
     pad.level.gain.setTargetAtTime(0.055*V.pad*(0.5+0.5*density()), t, 0.25);
   }
-  function mNote(freq,time,dur,type,gain,lp){
+  function mNote(freq,time,dur,type,gain,lp,out){
     const o=ctx.createOscillator(); o.type=type; o.frequency.setValueAtTime(freq,time);
     const g=ctx.createGain();
     g.gain.setValueAtTime(0.0001,time);
     g.gain.exponentialRampToValueAtTime(gain,time+0.012);
     g.gain.exponentialRampToValueAtTime(0.0001,time+dur);
     let n=o; if(lp){ const f=ctx.createBiquadFilter(); f.type='lowpass'; f.frequency.value=lp; o.connect(f); n=f; }
-    n.connect(g); g.connect(musicGain); o.start(time); o.stop(time+dur+0.03);
+    n.connect(g); g.connect(out||songBus); o.start(time); o.stop(time+dur+0.03);
   }
-  function mNoise(time,dur,gain,type,freq,q){   // shared-buffer noise hit: hats, snare, crash
+  function mNoise(time,dur,gain,type,freq,q,out){   // shared-buffer noise hit: hats, snare, crash
     const src=ctx.createBufferSource(); src.buffer=sharedNoise();
     const f=ctx.createBiquadFilter(); f.type=type; f.frequency.value=freq; if(q) f.Q.value=q;
     const g=ctx.createGain(); g.gain.setValueAtTime(gain,time); g.gain.exponentialRampToValueAtTime(0.0001,time+dur);
-    src.connect(f); f.connect(g); g.connect(musicGain); src.start(time, noiseOffset(dur)); src.stop(time+dur+0.02);
+    src.connect(f); f.connect(g); g.connect(out||songBus); src.start(time, noiseOffset(dur)); src.stop(time+dur+0.02);
   }
   function mHat(time,gain,open){ mNoise(time, open?0.14:0.035, gain, 'highpass', 7000); }
   function mDrop(time,f0,f1,dur,gain){   // sine pitch-drop drum body (kick / toms)
     const o=ctx.createOscillator(); o.type='sine'; o.frequency.setValueAtTime(f0,time); o.frequency.exponentialRampToValueAtTime(f1,time+dur*0.5);
     const g=ctx.createGain(); g.gain.setValueAtTime(gain,time); g.gain.exponentialRampToValueAtTime(0.0001,time+dur);
-    o.connect(g); g.connect(musicGain); o.start(time); o.stop(time+dur+0.02);
+    o.connect(g); g.connect(songBus); o.start(time); o.stop(time+dur+0.02);
   }
   function mKick(time,gain){ mDrop(time,150,42,0.16,gain); }
   function mTom(time,f,gain){ mDrop(time,f,f*0.6,0.2,gain); mNoise(time,0.03,gain*0.3,'bandpass',f*4,1); }
@@ -1121,7 +1212,8 @@ const Audio = (() => {
       if(d>0.6 && (step%16===4||step%16===12) && !inFill) mSnare(time, 0.05+0.06*d);
     }
     if(V.shimmer && step%8===0 && lead) mNote(lead*2*k,time,M_STEP*1.2,'sine',0.05);                // icy shimmer
-    if(alert){ if(step%2===0) mNote(1318.5*k,time,M_STEP*0.5,'sine',step%8===0?0.055:0.035); if(step%4===2) mHat(time,0.03); }   // wave-incoming pulse
+    if(step%2===0) mNote(1318.5*k,time,M_STEP*0.5,'sine',step%8===0?0.055:0.035,0,alertBus);         // wave-incoming pulse: always written, alertBus opens it at once
+    if(step%4===2) mNoise(time,0.035,0.03,'highpass',7000,0,alertBus);
     if(inFill){                                                                                      // descending tom turnaround
       const fi=step-24, toms=[220,196,175,165,147,131,117,110];
       if(fi!==1) mTom(time, toms[fi], 0.16+0.03*fi/7);
@@ -1133,7 +1225,7 @@ const Audio = (() => {
     const ahead=ctx.currentTime+M_LOOK;
     while(musicNext<ahead){
       const idx=phraseIdx%form.length;
-      mStepFn(form[idx], fills[idx], musicStep, musicNext);
+      if(musicNext>=ctx.currentTime) mStepFn(form[idx], fills[idx], musicStep, musicNext);   // after a long freeze: skip on, in step
       musicNext+=M_STEP; musicStep++;
       if(musicStep>=32){
         musicStep=0; phrasesPlayed++; phraseIdx++;
@@ -1147,16 +1239,21 @@ const Audio = (() => {
     if(musicOn||!enabled||musicVolume<=0) return; ensure();
     if(!musicGain){ musicGain=ctx.createGain(); musicGain.connect(comp); }
     musicGain.gain.value=MUSIC_BASE*musicVolume;
+    songBus=ctx.createGain(); songBus.connect(musicGain);
+    alertBus=ctx.createGain(); alertBus.gain.value=0; alertBus.connect(songBus);
     ensurePad();
     roundsStarted++; phrasesPlayed=0; alert=false; surgeT=0;
     planForm(true);
     musicOn=true; musicStep=0; phraseIdx=0; musicNext=ctx.currentTime+0.08;
     padLevelUpdate(musicNext);
-    musicTimer=setInterval(musicTick,25);
+    musicTimer=setInterval(musicTick,50);
   }
   function stopMusic(){
     musicOn=false; if(musicTimer){ clearInterval(musicTimer); musicTimer=null; }
-    if(pad && ctx) pad.level.gain.setTargetAtTime(0, ctx.currentTime, 0.08);
+    if(!songBus) return;
+    const bus=songBus, p=pad; songBus=alertBus=pad=null;
+    bus.gain.setTargetAtTime(0, ctx.currentTime, 0.05);
+    setTimeout(()=>{ [...p.oscs,p.lfo].forEach(o=>o.stop()); bus.disconnect(); }, 400);
   }
   function setMusicVolume(v){
     musicVolume=Math.max(0,Math.min(1,v));
@@ -1166,7 +1263,7 @@ const Audio = (() => {
     if(musicVolume<=0) stopMusic();
     else if(typeof Game!=='undefined' && Game && Game.state==='playing' && (Game.phase==='fight'||Game.phase==='countdown')) startMusic();
   }
-  function musicAlert(on){ alert=!!on; }
+  function musicAlert(on){ alert=!!on; if(alertBus) alertBus.gain.setTargetAtTime(alert?1:0, ctx.currentTime, 0.02); }
   function musicSurge(){ surgeT=2; }
   function musicState(){
     const i=phraseIdx%(form.length||1);
@@ -2003,7 +2100,7 @@ class Penguin {
       // how hard this penguin is *trying* to move (input), and its "effort" (scrambling)
       let drive = this._inputMag || 0;
       let effort = this._effort || 0;
-      if(this===Game.local && typeof Input!=='undefined' && Input.locked){
+      if(this===Game.local && typeof Input!=='undefined' && (Input.locked || Input.pad.on)){
         const mv=Input.moveVector(); const im=Math.hypot(mv.x,mv.z); drive=im;
         const vmag=Math.hypot(this.vel.x,this.vel.z);
         let eff=0;
@@ -2037,7 +2134,7 @@ class Penguin {
       const sup=(typeof IceFloe!=='undefined')?IceFloe.support(this.pos.x,this.pos.z):null;
       if(sup) onGround = sup.supported && this.pos.y <= sup.y+0.12;
       // footstep taps — only the local player, to keep the mix clean
-      if(this===Game.local && Input.locked && Game.state==='playing' && drive>0.2){
+      if(this===Game.local && (Input.locked || Input.pad.on) && Game.state==='playing' && drive>0.2){
         if(onGround && planted && this._stepCd<=0){
           SFX.step(0.09+effort*0.07);                 // louder when scrambling
           this._stepCd=0.13 - effort*0.06;            // quicker taps when scrambling
@@ -2127,13 +2224,38 @@ const Cosmetics = (() => {
   }
   const G = ()=>new THREE.Group();
 
+  /* ---- fitting ----
+     GIRTH = how wide the body is at each height (y, radius), so pieces sit ON the penguin: nothing of it
+     shows through a hat and no strap is buried. It is the wider of the classic and the modernized penguin. */
+  const GIRTH=[[.3,.53],[.52,.585],[.8,.585],[1.02,.552],[1.2,.542],[1.3,.512],[1.4,.462],[1.5,.39],[1.56,.32],[1.65,.1]];
+  function girth(y){ for(let i=1;i<GIRTH.length;i++){ const [a,ra]=GIRTH[i-1],[b,rb]=GIRTH[i]; if(y<=b) return ra+(rb-ra)*Math.max(0,(y-a)/(b-a)); } return .1; }
+  const put=(g,geo,m,x=0,y=0,z=0)=>{ const o=new THREE.Mesh(geo,m); o.position.set(x,y,z); o.castShadow=true; g.add(o); return o; };
+  const ball=(r)=>new THREE.SphereGeometry(r,14,10);
+  // spin a [radius,height] outline around the head, bottom to top; a point given twice is a sharp edge. Seam at the back.
+  const turn=(pts,seg=32)=>new THREE.LatheGeometry(pts.map(p=>new THREE.Vector2(p[0],p[1])),seg).rotateY(Math.PI);
+  const dome=(r,y,h,n=9)=>{ const p=[]; for(let i=0;i<=n;i++){ const a=i/n*Math.PI/2; p.push([i===n?0:r*Math.cos(a),y+h*Math.sin(a)]); } return p; };
+  // move every point of a shape, then light it again
+  function bend(geo,fn){ const p=geo.attributes.position, v=new THREE.Vector3(); for(let i=0;i<p.count;i++){ v.fromBufferAttribute(p,i); fn(v); p.setXYZ(i,v.x,v.y,v.z); } geo.computeVertexNormals(); return geo; }
+  // wear a hat tipped back a little, so its front edge clears the eyes
+  function tip(g,a=-.12,y=1.45){ g.rotation.x=a; g.position.set(0,y-y*Math.cos(a),-y*Math.sin(a)); return g; }
+  // rounded plate, optionally with rounded holes [x,y,w,h,r]
+  function rrect(P,x,y,w,h,r){ const a=x-w/2,b=x+w/2,c=y-h/2,d=y+h/2; P.moveTo(a+r,c); P.lineTo(b-r,c); P.quadraticCurveTo(b,c,b,c+r); P.lineTo(b,d-r); P.quadraticCurveTo(b,d,b-r,d); P.lineTo(a+r,d); P.quadraticCurveTo(a,d,a,d-r); P.lineTo(a,c+r); P.quadraticCurveTo(a,c,a+r,c); return P; }
+  function solid(shape,d,b){ return new THREE.ExtrudeGeometry(shape,{ depth:d-2*b, bevelEnabled:b>0, bevelSize:b, bevelThickness:b, bevelOffset:-b, bevelSegments:2, curveSegments:5 }).translate(0,0,-d/2+b); }
+  function slab(w,h,d,r=.06,b=.03,holes){ const s=rrect(new THREE.Shape(),0,0,w,h,r); (holes||[]).forEach(q=>s.holes.push(rrect(new THREE.Path(),...q))); return solid(s,d,b); }
+  const at=(th,y,off)=>{ const r=girth(y)+off; return new THREE.Vector3(Math.sin(th)*r,y,Math.cos(th)*r); };   // a spot on the body; th 0 = front, PI = back
+  const cord=(pts,r,closed,n=48)=>new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts,!!closed),n,r,7,!!closed);
+  // shoulder straps: a loop round each flipper, both ends under the pack
+  function straps(g,m){ for(const s of [-1,1]) put(g,cord([[2.65,1.18],[2.1,1.25],[1.5,1.25],[1.02,1.1],[.86,.88],[1.0,.64],[1.5,.48],[2.1,.5],[2.65,.66]].map(([t,y])=>at(t*s,y,.004)),.04,true,56),m); }
+  // the sides of a pair of glasses, from the frame back along the head
+  function arms(g,m,x,y,z){ for(const s of [-1,1]){ const x1=girth(y)+.022, z1=-.04, L=Math.hypot(x1-x,z-z1); const a=put(g,new THREE.BoxGeometry(.03,.045,L),m,(x+x1)/2*s,y,(z+z1)/2); a.rotation.y=-s*Math.atan2(x1-x,z-z1); } }
+
   /* ---- hats ---- */
   function topHat(){
     const g=G(), black=mat(0x16202b,{rough:0.4});
-    const brim=new THREE.Mesh(new THREE.CylinderGeometry(0.5,0.5,0.06,22),black); brim.position.y=1.52; brim.castShadow=true; g.add(brim);
-    const crown=new THREE.Mesh(new THREE.CylinderGeometry(0.34,0.34,0.52,22),black); crown.position.y=1.83; crown.castShadow=true; g.add(crown);
-    const band=new THREE.Mesh(new THREE.CylinderGeometry(0.345,0.345,0.12,22),mat(0xff4d4d)); band.position.y=1.63; g.add(band);
-    return g;
+    put(g,turn([[.3,1.5],[.46,1.5],[.55,1.54],[.565,1.565],[.55,1.58],[.46,1.55],[.33,1.55]]),black);
+    put(g,turn([[.345,1.53],[.335,1.75],[.37,2.09],[.37,2.09],[.35,2.105],[0,2.105]]),black);
+    put(g,turn([[.34,1.55],[.362,1.55],[.362,1.55],[.352,1.68],[.352,1.68],[.33,1.68]]),mat(0xff4d4d));
+    return tip(g,-.06);
   }
   function partyHat(){
     const g=G();
@@ -2143,131 +2265,141 @@ const Cosmetics = (() => {
     return g;
   }
   function beanie(){
-    const g=G(), blue=mat(0x4d8cff,{rough:0.85});
-    const cap=new THREE.Mesh(new THREE.SphereGeometry(0.5,18,14,0,Math.PI*2,0,Math.PI*0.56),blue); cap.position.y=1.42; cap.castShadow=true; g.add(cap);
-    const brim=new THREE.Mesh(new THREE.TorusGeometry(0.46,0.08,8,20),blue); brim.rotation.x=Math.PI/2; brim.position.y=1.5; g.add(brim);
-    const pom=new THREE.Mesh(new THREE.SphereGeometry(0.14,12,10),mat(0xffffff)); pom.position.y=1.96; g.add(pom);
-    return g;
+    const g=G(), blue=mat(0x4d8cff,{rough:0.85}), cuff=mat(0x3a74e0,{rough:0.85});
+    put(g,turn(dome(.505,1.46,.46)),blue);
+    put(g,turn([[.47,1.37],[.53,1.37],[.555,1.41],[.555,1.5],[.53,1.545],[.47,1.55]]),cuff);
+    put(g,ball(.14),mat(0xffffff,{rough:.8}),0,1.99,0);
+    return tip(g);
   }
   function crown(){
-    const g=G(), gold=mat(0xffd23f,{metal:0.5,rough:0.3,emissive:0x6b5200,ei:0.25});
-    const band=new THREE.Mesh(new THREE.CylinderGeometry(0.42,0.42,0.24,18,1,true),gold); band.position.y=1.6; g.add(band);
-    const n=6;
-    for(let i=0;i<n;i++){ const a=i/n*Math.PI*2;
-      const spike=new THREE.Mesh(new THREE.ConeGeometry(0.09,0.22,8),gold); spike.position.set(Math.cos(a)*0.42,1.8,Math.sin(a)*0.42); g.add(spike);
-      const gem=new THREE.Mesh(new THREE.SphereGeometry(0.05,8,8),mat(0xff4d4d,{emissive:0x551111,ei:0.4})); gem.position.set(Math.cos(a)*0.42,1.62,Math.sin(a)*0.42); g.add(gem);
-    }
-    return g;
+    const g=G(), gold=mat(0xffc832,{metal:0.2,rough:0.28,emissive:0x8a5200,ei:0.3}), N=48, n=6, P=[], Q=[];
+    // one solid band whose top edge runs up into six points: outside, inside and rim are all real surfaces
+    const col=i=>{ const a=i/N*Math.PI*2, k=Math.abs(((i/N*n)%1)-.5)*2, s=Math.sin(a), c=Math.cos(a), top=1.64+.24*Math.pow(k,1.25), w=.445+(top-1.46)*.14; return { s, c, o0:[s*.445,1.46,c*.445], o1:[s*w,top,c*w], i1:[s*(w-.035),top,c*(w-.035)], i0:[s*.41,1.46,c*.41] }; };
+    const quad=(a,b,c,d,na,nb)=>{ for(const [v,m] of [[a,na],[b,nb],[c,nb],[a,na],[c,nb],[d,na]]){ P.push(...v); Q.push(...m); } };
+    for(let i=0;i<N;i++){ const A=col(i), B=col(i+1), up=[0,1,0]; quad(A.o0,B.o0,B.o1,A.o1,[A.s,0,A.c],[B.s,0,B.c]); quad(A.o1,B.o1,B.i1,A.i1,up,up); quad(A.i1,B.i1,B.i0,A.i0,[-A.s,0,-A.c],[-B.s,0,-B.c]); }
+    const geo=new THREE.BufferGeometry(); geo.setAttribute('position',new THREE.Float32BufferAttribute(P,3)); geo.setAttribute('normal',new THREE.Float32BufferAttribute(Q,3)); put(g,geo,gold);
+    put(g,new THREE.TorusGeometry(.445,.035,8,36).rotateX(Math.PI/2),gold,0,1.475,0);
+    put(g,turn(dome(.42,1.56,.26)),mat(0x9c1f45,{rough:.9}));                     // velvet lining covers the head
+    const gems=[mat(0xff3d4d,{rough:.15,emissive:0x660a14,ei:.5}),mat(0x3f8cff,{rough:.15,emissive:0x0a2a66,ei:.5})];
+    for(let i=0;i<n;i++){ const a=i/n*Math.PI*2, s=Math.sin(a), c=Math.cos(a); put(g,ball(.045),gold,s*.487,1.9,c*.487); put(g,ball(.05),gems[i%2],s*.46,1.61,c*.46); }
+    return tip(g,-.08);
   }
   function cowboyHat(){
-    const g=G(), brown=mat(0x8a5a2b,{rough:0.7});
-    const brim=new THREE.Mesh(new THREE.CylinderGeometry(0.66,0.66,0.05,24),brown); brim.position.y=1.5; brim.scale.z=0.82; brim.castShadow=true; g.add(brim);
-    const dome=new THREE.Mesh(new THREE.SphereGeometry(0.34,16,12,0,Math.PI*2,0,Math.PI*0.6),brown); dome.position.y=1.5; g.add(dome);
-    const band=new THREE.Mesh(new THREE.CylinderGeometry(0.345,0.345,0.1,18),mat(0x3a2a18)); band.position.y=1.6; g.add(band);
-    return g;
+    const g=G(), brown=mat(0x8a5a2b,{rough:0.7,side:THREE.DoubleSide});
+    const curl=v=>{ const r=Math.hypot(v.x,v.z), k=Math.max(0,(r-.36)/.36); v.y+=k*(.24*v.x*v.x/(r*r+1e-6)-.03); v.x*=1-.08*k; };   // sides rolled up
+    put(g,bend(turn([[.3,1.51],[.45,1.5],[.6,1.5],[.72,1.51],[.73,1.525],[.72,1.54],[.6,1.53],[.45,1.53],[.33,1.54]],48),curl),brown);
+    put(g,bend(turn([[.35,1.52],[.345,1.62],[.33,1.76],[.31,1.88],[.27,1.945],[.2,1.97],[.1,1.975],[0,1.975]],40),v=>{ const t=Math.max(0,(v.y-1.72)/.25); v.y-=.10*t*Math.exp(-v.x*v.x/.012); v.x*=1-.16*t; }),brown);
+    put(g,turn([[.34,1.545],[.362,1.545],[.362,1.545],[.357,1.64],[.357,1.64],[.33,1.64]]),mat(0x3a2a18));
+    return tip(g,-.06);
   }
   function propellerCap(){
-    const g=G();
-    const dome=new THREE.Mesh(new THREE.SphereGeometry(0.44,16,12,0,Math.PI*2,0,Math.PI*0.5),mat(0xff4d4d)); dome.position.y=1.45; dome.castShadow=true; g.add(dome);
-    const stalk=new THREE.Mesh(new THREE.CylinderGeometry(0.03,0.03,0.14,8),mat(0x16202b)); stalk.position.y=1.95; g.add(stalk);
+    const g=G(), blue=mat(0x4d8cff);
+    put(g,turn(dome(.485,1.44,.47)),mat(0xff4d4d));
+    put(g,turn([[.45,1.395],[.495,1.395],[.505,1.42],[.505,1.455],[.49,1.48],[.46,1.48]]),blue);
+    put(g,new THREE.CylinderGeometry(.03,.03,.14,8),mat(0x16202b),0,1.96,0);
     const prop=G(); prop.position.y=2.03;
-    for(let i=0;i<2;i++){ const blade=new THREE.Mesh(new THREE.BoxGeometry(0.52,0.03,0.1),mat(0x4d8cff)); blade.rotation.y=i*Math.PI/2; prop.add(blade); }
+    for(let i=0;i<2;i++){ const blade=new THREE.Mesh(new THREE.BoxGeometry(0.52,0.03,0.1),blue); blade.rotation.y=i*Math.PI/2; prop.add(blade); }
     prop.add(new THREE.Mesh(new THREE.SphereGeometry(0.05,8,8),mat(0xffd23f)));
     g.add(prop); g.userData={ prop, tick:(dt,o)=>{ if(o.userData.prop) o.userData.prop.rotation.y+=dt*14; } };
-    return g;
+    return tip(g);
   }
   function santaHat(){
-    const g=G(), red=mat(0xff4d4d,{rough:0.7}), white=mat(0xffffff,{rough:0.6});
-    const cone=new THREE.Mesh(new THREE.ConeGeometry(0.4,0.8,18),red); cone.position.set(0.02,1.85,-0.06); cone.rotation.x=-0.35; cone.castShadow=true; g.add(cone);
-    const trim=new THREE.Mesh(new THREE.TorusGeometry(0.4,0.1,10,22),white); trim.rotation.x=Math.PI/2; trim.position.y=1.52; g.add(trim);
-    // pom parented to the cone at its local tip (cone height 0.8 → tip at +0.4), so it stays on the end through the tilt
-    const pom=new THREE.Mesh(new THREE.SphereGeometry(0.13,12,10),white); pom.position.set(0,0.42,0); cone.add(pom);
-    return g;
+    const g=G(), red=mat(0xff4d4d,{rough:0.7}), white=mat(0xffffff,{rough:0.6}), pts=[];
+    const flop=v=>{ const t=Math.max(0,(v.y-1.46)/.86); v.x+=.16*t*t; v.z-=.34*t*t; v.y-=.16*t*t; };                                // the end flops back
+    for(let i=0;i<=12;i++){ const t=i/12; pts.push([i===12?0:.47*Math.pow(1-t,.85),1.46+.86*t]); }
+    put(g,bend(turn(pts),flop),red);
+    put(g,new THREE.TorusGeometry(.47,.095,12,32).rotateX(Math.PI/2),white,0,1.47,0);
+    const end=new THREE.Vector3(0,2.32,0); flop(end); put(g,ball(.13),white,end.x,end.y,end.z);
+    return tip(g);
   }
   function wizardHat(){
-    const g=G(), purple=mat(0x6a3fb5,{rough:0.7}), gold=mat(0xffd23f,{emissive:0x6b5200,ei:0.35});
-    const brim=new THREE.Mesh(new THREE.CylinderGeometry(0.62,0.62,0.05,24),purple); brim.position.y=1.56; brim.castShadow=true; g.add(brim);
-    const cone=new THREE.Mesh(new THREE.ConeGeometry(0.34,1.0,20),purple); cone.position.set(0.03,2.06,-0.02); cone.rotation.x=-0.12; cone.castShadow=true; g.add(cone);
-    // stars parented to the cone, placed on its surface (radius at each local height: 0.34*(0.5-y))
-    for(const [x,y,z] of [[-0.12,-0.2,0.205],[0.1,0.1,0.092],[0,0.3,0.068]]){
-      const star=new THREE.Mesh(new THREE.SphereGeometry(0.055,6,6),gold); star.position.set(x,y,z); cone.add(star);
-    }
-    return g;
+    const g=G(), purple=mat(0x6a3fb5,{rough:0.7}), gold=mat(0xffd23f,{emissive:0x6b5200,ei:0.35}), pts=[];
+    const lean=v=>{ const t=Math.max(0,(v.y-1.54)/1.02); v.z-=.16*t*t; v.x+=.07*t*t; }, wide=t=>.36*(1-t);
+    put(g,bend(turn([[.3,1.51],[.45,1.5],[.6,1.49],[.68,1.495],[.69,1.51],[.68,1.525],[.6,1.525],[.45,1.54],[.33,1.56]],40),v=>{ const r=Math.hypot(v.x,v.z); v.y+=Math.max(0,r-.4)*.16*Math.sin(Math.atan2(v.x,v.z)*3); }),purple);
+    for(let i=0;i<=12;i++){ const t=i/12; pts.push([wide(t),1.52+1.04*t]); } put(g,bend(turn(pts),lean),purple);
+    put(g,turn([[.34,1.54],[.372,1.54],[.372,1.54],[.345,1.63],[.345,1.63],[.3,1.63]]),gold);
+    const s=new THREE.Shape(); for(let i=0;i<10;i++){ const a=i*Math.PI/5, r=i%2?.032:.075; s[i?'lineTo':'moveTo'](Math.sin(a)*r,Math.cos(a)*r); } const star=solid(s,.03,0);
+    for(const [th,t,k] of [[-.35,.24,1],[.55,.42,.85],[-.15,.62,.6],[1.9,.28,1],[3.0,.42,.9],[-2.1,.26,1],[-1.3,.5,.7]]){ const r=wide(t)+.004, v=new THREE.Vector3(Math.sin(th)*r,1.52+1.04*t,Math.cos(th)*r); lean(v); const m=put(g,star,gold,v.x,v.y,v.z); m.rotation.order='YXZ'; m.rotation.set(-.33,th,0); m.scale.set(k,k,1); }
+    return tip(g,-.06);
   }
   function vikingHelmet(){
-    const g=G(), steel=mat(0xb8c6d0,{metal:0.5,rough:0.4}), ivory=mat(0xf0e6cf,{rough:0.6}), dk=mat(0x8a8f96,{metal:0.4,rough:0.4});
-    const dome=new THREE.Mesh(new THREE.SphereGeometry(0.5,18,14,0,Math.PI*2,0,Math.PI*0.6),steel); dome.position.y=1.45; dome.castShadow=true; g.add(dome);
-    const rim=new THREE.Mesh(new THREE.TorusGeometry(0.48,0.06,8,22),dk); rim.rotation.x=Math.PI/2; rim.position.y=1.5; g.add(rim);
-    const ridge=new THREE.Mesh(new THREE.BoxGeometry(0.06,0.5,0.52),dk); ridge.position.y=1.6; g.add(ridge);
-    for(const sx of [-1,1]){
-      const horn=new THREE.Mesh(new THREE.ConeGeometry(0.1,0.52,12),ivory);
-      horn.position.set(0.42*sx,1.62,0); horn.rotation.z=-sx*0.9; horn.castShadow=true; g.add(horn);
+    const g=G(), steel=mat(0xb8c6d0,{metal:0.3,rough:0.4}), ivory=mat(0xf0e6cf,{rough:0.6}), dk=mat(0x7b828c,{metal:0.25,rough:0.45});
+    put(g,turn(dome(.51,1.43,.49)),steel);
+    put(g,turn([[.47,1.375],[.525,1.375],[.545,1.39],[.545,1.48],[.525,1.495],[.48,1.495]]),dk);
+    put(g,new THREE.TorusGeometry(.5,.035,8,24,Math.PI).rotateY(Math.PI/2),dk,0,1.43,0);
+    for(let i=0;i<8;i++){ const a=(i+.5)/8*Math.PI*2; put(g,ball(.026),steel,Math.sin(a)*.545,1.435,Math.cos(a)*.545); }
+    for(const sx of [-1,1]){   // horns sweep out, then up
+      const h=put(g,bend(new THREE.ConeGeometry(.12,1,14,12).translate(0,.5,0),v=>{ const a=v.y*1.5, R=.36, o=v.x; v.x=R*Math.sin(a)-o*Math.sin(a); v.y=R*(1-Math.cos(a))+o*Math.cos(a); }),ivory,.42*sx,1.62,0);
+      h.rotation.y=sx<0?Math.PI:0; const c=put(g,new THREE.CylinderGeometry(.125,.145,.1,16),dk,.46*sx,1.62,0); c.rotation.z=-sx*Math.PI/2;
     }
-    return g;
+    return tip(g);
   }
   function gradCap(){
-    const g=G(), black=mat(0x16202b,{rough:0.5}), gold=mat(0xffd23f,{metal:0.3,rough:0.4});
-    const cap=new THREE.Mesh(new THREE.SphereGeometry(0.4,16,12,0,Math.PI*2,0,Math.PI*0.5),black); cap.position.y=1.45; g.add(cap);
-    const board=new THREE.Mesh(new THREE.BoxGeometry(0.9,0.05,0.9),black); board.position.y=1.62; board.rotation.y=Math.PI/4; board.castShadow=true; g.add(board);
-    const btn=new THREE.Mesh(new THREE.SphereGeometry(0.05,8,8),gold); btn.position.y=1.66; g.add(btn);
-    const cord=new THREE.Mesh(new THREE.CylinderGeometry(0.012,0.012,0.5,6),gold); cord.position.set(0.3,1.58,0.3); cord.rotation.x=0.55; cord.rotation.z=-0.3; g.add(cord);
-    const tass=new THREE.Mesh(new THREE.ConeGeometry(0.05,0.16,8),gold); tass.position.set(0.42,1.38,0.42); g.add(tass);
-    return g;
+    const g=G(), black=mat(0x1c2836,{rough:0.55}), gold=mat(0xffd23f,{rough:0.4,emissive:0x6b5200,ei:.25});
+    put(g,turn([[.46,1.4],[.505,1.4],[.505,1.4],[.46,1.56],[.40,1.8],[0,1.8]]),black);
+    const board=put(g,new THREE.BoxGeometry(.94,.045,.94),black,0,1.815,0); board.rotation.y=Math.PI/4;
+    put(g,new THREE.CylinderGeometry(.05,.05,.03,12),gold,0,1.85,0);
+    // the cord lies on the board, drops over the side corner and ends in the tassel
+    put(g,cord([[0,1.85,0],[.32,1.85,.02],[.62,1.85,.02],[.685,1.8,.02],[.69,1.7,.02],[.69,1.58,.02]].map(p=>new THREE.Vector3(...p)),.014,false,28),gold);
+    put(g,ball(.035),gold,.69,1.57,.02); put(g,new THREE.CylinderGeometry(.02,.05,.17,10),gold,.69,1.48,.02);
+    return tip(g,-.08);
   }
 
   /* ---- glasses ---- */
   function sunglasses(){
-    const g=G(), black=mat(0x16202b,{rough:0.3,metal:0.2});
-    for(const sx of [-1,1]){ const lens=new THREE.Mesh(new THREE.BoxGeometry(0.24,0.2,0.04),black); lens.position.set(0.24*sx,1.2,0.66); g.add(lens);
-      const arm=new THREE.Mesh(new THREE.BoxGeometry(0.04,0.04,0.34),black); arm.position.set(0.42*sx,1.22,0.5); g.add(arm); }
-    const bridge=new THREE.Mesh(new THREE.BoxGeometry(0.26,0.05,0.04),black); bridge.position.set(0,1.22,0.66); g.add(bridge);
-    return g;
+    const g=G(), black=mat(0x121a24,{rough:0.15});
+    for(const sx of [-1,1]){ const s=new THREE.Shape(); s.moveTo(-.155,.125); s.lineTo(.17,.125); s.quadraticCurveTo(.185,-.02,.12,-.1); s.quadraticCurveTo(.02,-.165,-.09,-.11); s.quadraticCurveTo(-.15,-.05,-.155,.125);
+      const lens=put(g,solid(s,.045,.01),black,.195*sx,1.24,.645); if(sx<0) lens.rotation.y=Math.PI; }
+    put(g,new THREE.BoxGeometry(.72,.05,.05),black,0,1.345,.645);
+    arms(g,black,.355,1.34,.64); return g;
   }
   function nerdGlasses(){
-    const g=G(), blk=mat(0x16202b,{rough:0.4});
-    for(const sx of [-1,1]){ const ring=new THREE.Mesh(new THREE.TorusGeometry(0.14,0.03,8,18),blk); ring.position.set(0.2*sx,1.2,0.66); g.add(ring);
-      const lens=new THREE.Mesh(new THREE.CircleGeometry(0.13,16),mat(0xcfeaff,{rough:0.1,transparent:true,opacity:0.4})); lens.position.set(0.2*sx,1.2,0.65); g.add(lens); }
-    const bridge=new THREE.Mesh(new THREE.BoxGeometry(0.16,0.03,0.03),blk); bridge.position.set(0,1.2,0.66); g.add(bridge);
-    const tape=new THREE.Mesh(new THREE.BoxGeometry(0.05,0.1,0.04),mat(0xffffff)); tape.position.set(0,1.2,0.66); g.add(tape);
-    return g;
+    const g=G(), blk=mat(0x16202b,{rough:0.4}), glass=mat(0xcfeaff,{rough:0.1,transparent:true,opacity:0.25});
+    for(const sx of [-1,1]){ put(g,new THREE.TorusGeometry(.162,.03,10,28),blk,.2*sx,1.235,.65); put(g,new THREE.CircleGeometry(.15,24),glass,.2*sx,1.235,.645).castShadow=false; }
+    put(g,new THREE.BoxGeometry(.1,.07,.075),mat(0xffffff),0,1.26,.65);
+    arms(g,blk,.385,1.26,.64); return g;
   }
   function eyePatch(){
-    const g=G(), blk=mat(0x16202b,{rough:0.5});
-    const patch=new THREE.Mesh(new THREE.BoxGeometry(0.24,0.28,0.04),blk); patch.position.set(0.22,1.22,0.63); g.add(patch);
-    const strap=new THREE.Mesh(new THREE.TorusGeometry(0.4,0.025,6,24),blk); strap.rotation.x=Math.PI/2; strap.position.y=1.25; strap.scale.z=1.1; g.add(strap);
+    const g=G(), blk=mat(0x16202b,{rough:0.6});
+    const patch=put(g,new THREE.SphereGeometry(.2,20,14),blk,.212,1.235,.42); patch.scale.set(.98,1.06,1.22);
+    const pts=[]; for(let i=0;i<20;i++){ const a=i/20*Math.PI*2; pts.push(at(a,1.355+.2*Math.cos(a+1.4),.006)); }   // over the brow on one side, under the cheek on the other
+    put(g,cord(pts,.024,true,72),blk);
     return g;
   }
   function monocle(){
-    const g=G(), gold=mat(0xffd23f,{metal:0.6,rough:0.3});
-    const ring=new THREE.Mesh(new THREE.TorusGeometry(0.13,0.025,8,18),gold); ring.position.set(0.22,1.22,0.66); g.add(ring);
-    const lens=new THREE.Mesh(new THREE.CircleGeometry(0.12,16),mat(0xcfeaff,{transparent:true,opacity:0.35,rough:0.1})); lens.position.set(0.22,1.22,0.65); g.add(lens);
-    for(let i=0;i<4;i++){ const link=new THREE.Mesh(new THREE.SphereGeometry(0.018,6,6),gold); link.position.set(0.3,1.1-i*0.07,0.6); g.add(link); }
+    const g=G(), gold=mat(0xffd23f,{metal:0.2,rough:0.3,emissive:0x6b4a00,ei:.3});
+    put(g,new THREE.TorusGeometry(.162,.025,10,28),gold,.205,1.235,.645);
+    put(g,new THREE.CircleGeometry(.15,24),mat(0xcfeaff,{transparent:true,opacity:0.25,rough:0.1}),.205,1.235,.64).castShadow=false;
+    const clip=at(.42,.76,.01); put(g,cord([new THREE.Vector3(.335,1.12,.64),new THREE.Vector3(.4,.98,.6),new THREE.Vector3(.38,.8,.52),new THREE.Vector3(.32,.72,.52),clip],.013,false,28),gold); put(g,ball(.035),gold,clip.x,clip.y,clip.z);
     return g;
   }
   function threeDGlasses(){
-    const g=G(), s=G(); s.position.set(0,1.2,0.64); s.scale.set(1.2,1.2,1.2);   // 20% bigger, anchored on the face
-    const fr=new THREE.Mesh(new THREE.BoxGeometry(0.56,0.22,0.04),mat(0xffffff,{rough:0.5})); fr.position.set(0,0,0); s.add(fr);
-    const red=new THREE.Mesh(new THREE.BoxGeometry(0.22,0.18,0.03),mat(0xff3030,{transparent:true,opacity:0.65,emissive:0x330000,ei:0.3})); red.position.set(-0.16,0,0.02); s.add(red);
-    const blue=new THREE.Mesh(new THREE.BoxGeometry(0.22,0.18,0.03),mat(0x3050ff,{transparent:true,opacity:0.65,emissive:0x000033,ei:0.3})); blue.position.set(0.16,0,0.02); s.add(blue);
-    g.add(s); return g;
+    const g=G(), card=mat(0xffffff,{rough:0.6});
+    put(g,slab(.78,.32,.035,.05,.006,[[-.19,0,.29,.22,.03],[.19,0,.29,.22,.03]]),card,0,1.245,.645);
+    for(const [x,c,e] of [[-.19,0xff3030,0x550000],[.19,0x3050ff,0x000a55]]) put(g,new THREE.PlaneGeometry(.3,.23),mat(c,{transparent:true,opacity:0.72,emissive:e,ei:0.5}),x,1.245,.645).castShadow=false;
+    arms(g,card,.385,1.3,.64); return g;
   }
 
   /* ---- backpacks / back items ---- */
   function backpack(){
-    const g=G(), body=mat(0xff7a59,{rough:0.7}), dk=mat(0xe85d3d,{rough:0.7});
-    const box=new THREE.Mesh(new THREE.BoxGeometry(0.6,0.72,0.34),body); box.position.set(0,0.95,-0.74); box.castShadow=true; g.add(box);
-    const flap=new THREE.Mesh(new THREE.BoxGeometry(0.62,0.28,0.36),dk); flap.position.set(0,1.16,-0.74); g.add(flap);
-    for(const sx of [-1,1]){ const strap=new THREE.Mesh(new THREE.BoxGeometry(0.1,0.7,0.08),dk); strap.position.set(0.28*sx,1.0,0.18); strap.rotation.x=0.15; g.add(strap); }
-    return g;
+    const g=G(), body=mat(0xff7a59,{rough:0.7}), dk=mat(0xe85d3d,{rough:0.7}), tan=mat(0xffd9a0,{rough:.7});
+    put(g,slab(.62,.68,.46,.12,.05),body,0,.94,-.66);
+    put(g,slab(.66,.3,.5,.1,.05),dk,0,1.17,-.665);
+    put(g,slab(.42,.28,.12,.07,.03),dk,0,.78,-.9);
+    for(const x of [-.14,.14]) put(g,slab(.06,.16,.04,.02,.008),tan,x,1.03,-.915);
+    put(g,new THREE.TorusGeometry(.08,.02,8,16,Math.PI),dk,0,1.31,-.7);
+    straps(g,dk); return g;
   }
+  // exhaust: a bell nozzle with its flame hanging from the mouth, so it can stretch without coming loose
+  function burner(g,x,y,z,r,len,color){ put(g,new THREE.CylinderGeometry(r*.6,r,.13,16),mat(0x333a44),x,y,z); const f=put(g,new THREE.ConeGeometry(r*.8,len,14).rotateX(Math.PI).translate(0,-len/2,0),mat(color,{emissive:0xff5522,ei:1.2}),x,y-.05,z); f.castShadow=false; return f; }
   function jetpack(){
-    const g=G(), steel=mat(0xb8c6d0,{metal:0.4,rough:0.4}), dk=mat(0x333a44);
+    const g=G(), steel=mat(0xb8c6d0,{metal:0.2,rough:0.4}), dk=mat(0x333a44), red=mat(0xff4d4d);
+    put(g,slab(.4,.44,.24,.05,.02),dk,0,.95,-.6);
     for(const sx of [-1,1]){
-      const tank=new THREE.Mesh(new THREE.CapsuleGeometry(0.16,0.4,6,12),steel); tank.position.set(0.22*sx,0.95,-0.66); g.add(tank);
-      const noz=new THREE.Mesh(new THREE.ConeGeometry(0.12,0.16,10),dk); noz.rotation.x=Math.PI; noz.position.set(0.22*sx,0.55,-0.66); g.add(noz);
-      const flame=new THREE.Mesh(new THREE.ConeGeometry(0.1,0.3,10),mat(0xff7a59,{emissive:0xff5522,ei:1.2})); flame.rotation.x=Math.PI; flame.position.set(0.22*sx,0.4,-0.66); g.add(flame);
-      if(sx<0) g.userData.fL=flame; else g.userData.fR=flame;
+      put(g,new THREE.CapsuleGeometry(.165,.38,6,18),steel,.21*sx,.98,-.69); put(g,new THREE.CylinderGeometry(.172,.172,.07,20),red,.21*sx,1.1,-.69);
+      g.userData[sx<0?'fL':'fR']=burner(g,.21*sx,.6,-.69,.13,.28,0xff7a59);
     }
+    straps(g,dk);
     g.userData.ph=0;
     g.userData.tick=(dt,o)=>{ o.userData.ph+=dt*20; const f=0.7+Math.abs(Math.sin(o.userData.ph))*0.6; [o.userData.fL,o.userData.fR].forEach(fl=>{ if(fl) fl.scale.set(1,f,1); }); };
     return g;
@@ -2285,47 +2417,43 @@ const Cosmetics = (() => {
     return g;
   }
   function hikingPack(){
-    const g=G(), body=mat(0x3a8a4a,{rough:0.75}), dk=mat(0x2c6b39,{rough:0.75}), tan=mat(0xd8b46a,{rough:0.85});
-    const box=new THREE.Mesh(new THREE.BoxGeometry(0.58,0.82,0.32),body); box.position.set(0,1.0,-0.74); box.castShadow=true; g.add(box);
-    const lid=new THREE.Mesh(new THREE.BoxGeometry(0.6,0.18,0.34),dk); lid.position.set(0,1.36,-0.74); g.add(lid);
-    const roll=new THREE.Mesh(new THREE.CylinderGeometry(0.12,0.12,0.62,12),tan); roll.rotation.z=Math.PI/2; roll.position.set(0,1.5,-0.74); g.add(roll);
-    const pocket=new THREE.Mesh(new THREE.BoxGeometry(0.5,0.3,0.12),dk); pocket.position.set(0,0.78,-0.92); g.add(pocket);
-    for(const sx of [-1,1]){ const strap=new THREE.Mesh(new THREE.BoxGeometry(0.1,0.7,0.08),dk); strap.position.set(0.28*sx,1.0,0.18); strap.rotation.x=0.15; g.add(strap); }
-    return g;
+    const g=G(), body=mat(0x3a8a4a,{rough:0.75}), dk=mat(0x2c6b39,{rough:0.75}), tan=mat(0xd8b46a,{rough:0.85}), belt=mat(0x5b3d22,{rough:.8});
+    put(g,slab(.6,.74,.46,.09,.04),body,0,.93,-.66);
+    put(g,slab(.64,.2,.5,.08,.04),dk,0,1.28,-.665);
+    put(g,slab(.46,.32,.14,.06,.03),dk,0,.78,-.9);
+    put(g,new THREE.CylinderGeometry(.13,.13,.74,18).rotateZ(Math.PI/2),tan,0,1.48,-.68);
+    for(const x of [-.2,.2]){ put(g,new THREE.TorusGeometry(.132,.02,8,20).rotateY(Math.PI/2),belt,x,1.48,-.68); put(g,slab(.05,.2,.03,.02,.006),belt,x,1.27,-.92); }
+    straps(g,dk); return g;
   }
   function turtleShell(){
-    const g=G(), green=mat(0x3a8a4a,{rough:0.6}), rimc=mat(0xd8c878,{rough:0.7}), dk=mat(0x2c6b39,{rough:0.6});
-    const shell=new THREE.Mesh(new THREE.SphereGeometry(0.62,18,14,0,Math.PI*2,0,Math.PI*0.55),green);
-    shell.rotation.x=-Math.PI/2; shell.position.set(0,0.98,-0.55); shell.castShadow=true; g.add(shell);   // dome bulges backward
-    // brown underside so the concave interior isn't see-through (green outer occludes it from outside)
-    const inner=new THREE.Mesh(new THREE.SphereGeometry(0.6,18,14,0,Math.PI*2,0,Math.PI*0.55),mat(0x6b4423,{rough:0.85,side:THREE.DoubleSide}));
-    inner.rotation.x=-Math.PI/2; inner.position.set(0,0.98,-0.55); g.add(inner);
-    const rim=new THREE.Mesh(new THREE.TorusGeometry(0.6,0.07,8,24),rimc); rim.position.set(0,0.98,-0.5); g.add(rim);
-    for(const [x,y] of [[0,0.1],[0.26,-0.05],[-0.26,-0.05],[0.14,-0.28],[-0.14,-0.28]]){
-      const sc=new THREE.Mesh(new THREE.SphereGeometry(0.09,8,8),dk); sc.scale.set(1.1,1.1,0.5); sc.position.set(x,0.98+y,-0.9); g.add(sc);
-    }
-    return g;
+    const g=G(), green=mat(0x3a8a4a,{rough:0.6}), rimc=mat(0xd8c878,{rough:0.7}), dk=mat(0x2c6b39,{rough:0.6}), X=.6, Y=.57, Z=.4, y0=.86, z0=-.42;
+    put(g,turn(dome(1,0,1,12),36).rotateX(-Math.PI/2).scale(X,Y,Z),green,0,y0,z0);                     // domes backward, close on the back
+    put(g,new THREE.CircleGeometry(1,36).scale(X,Y,1),rimc,0,y0,z0+.01);                               // closed front: never hollow
+    put(g,cord(Array.from({length:24},(_,i)=>{ const a=i/24*Math.PI*2; return new THREE.Vector3(Math.sin(a)*X,Math.cos(a)*Y,0); }),.06,true,48),rimc,0,y0,z0);
+    const Q=new THREE.Vector3(), plate=new THREE.CylinderGeometry(.13,.165,.045,6);
+    for(let i=0;i<7;i++){ const p=i?.78:0, a=i*Math.PI/3, dx=Math.sin(p)*Math.sin(a), dy=Math.sin(p)*Math.cos(a), dz=-Math.cos(p); Q.set(dx/X,dy/Y,dz/Z).normalize();
+      const m=put(g,plate,dk,dx*X,y0+dy*Y,z0+dz*Z); m.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),Q); if(i) m.scale.set(.85,1,.85); }
+    straps(g,rimc); return g;
   }
   function rocketPack(){
-    const g=G(), white=mat(0xf2f4f8,{rough:0.5}), red=mat(0xff4d4d,{rough:0.5}), dk=mat(0x333a44);
-    const tube=new THREE.Mesh(new THREE.CylinderGeometry(0.22,0.22,0.8,16),white); tube.position.set(0,1.0,-0.66); tube.castShadow=true; g.add(tube);
-    const nose=new THREE.Mesh(new THREE.ConeGeometry(0.22,0.34,16),red); nose.position.set(0,1.57,-0.66); g.add(nose);
-    const band=new THREE.Mesh(new THREE.CylinderGeometry(0.225,0.225,0.12,16),red); band.position.set(0,0.82,-0.66); g.add(band);
-    // 3 fins (left, right, straight back) — no tricky trig
-    const finL=new THREE.Mesh(new THREE.BoxGeometry(0.05,0.26,0.24),red); finL.position.set(-0.24,0.72,-0.66); g.add(finL);
-    const finR=new THREE.Mesh(new THREE.BoxGeometry(0.05,0.26,0.24),red); finR.position.set(0.24,0.72,-0.66); g.add(finR);
-    const finB=new THREE.Mesh(new THREE.BoxGeometry(0.24,0.26,0.05),red); finB.position.set(0,0.72,-0.9); g.add(finB);
-    const noz=new THREE.Mesh(new THREE.ConeGeometry(0.18,0.18,14),dk); noz.rotation.x=Math.PI; noz.position.set(0,0.55,-0.66); g.add(noz);
-    const flame=new THREE.Mesh(new THREE.ConeGeometry(0.16,0.4,14),mat(0xffa31a,{emissive:0xff5522,ei:1.3})); flame.rotation.x=Math.PI; flame.position.set(0,0.34,-0.66); g.add(flame);
+    const g=G(), white=mat(0xf2f4f8,{rough:0.5}), red=mat(0xff4d4d,{rough:0.5}), z=-.72;
+    put(g,turn([[0,.66],[.17,.66],[.17,.66],[.21,.8],[.225,1],[.21,1.2],[.18,1.32]],24),white,0,0,z);
+    put(g,turn([[.184,1.32],[.13,1.46],[.06,1.58],[0,1.62]],24),red,0,0,z);
+    put(g,turn([[.2,.98],[.236,.98],[.236,.98],[.234,1.08],[.234,1.08],[.2,1.08]],24),red,0,0,z);
+    const s=new THREE.Shape(); s.moveTo(.12,.98-.02); s.quadraticCurveTo(.36,.84,.36,.56); s.quadraticCurveTo(.26,.68,.12,.68); const fin=solid(s,.05,.012);
+    for(const a of [-.35,Math.PI/2,Math.PI+.35]) put(g,fin,red,0,0,z).rotation.y=a;                    // left, back and right, edge-on to the tube
+    const flame=burner(g,0,.62,z,.16,.32,0xffa31a);
+    straps(g,mat(0x333a44));
     g.userData={ ph:0, flame, tick:(dt,o)=>{ o.userData.ph+=dt*22; const f=0.7+Math.abs(Math.sin(o.userData.ph))*0.7; if(o.userData.flame) o.userData.flame.scale.set(1,f,1); } };
     return g;
   }
 
   /* ---- accessory ---- */
   function bowtie(){
-    const g=G(), black=mat(0x1c2530,{rough:0.5});
-    for(const sx of [-1,1]){ const wing=new THREE.Mesh(new THREE.ConeGeometry(0.15,0.26,4),black); wing.rotation.x=Math.PI/2; wing.rotation.z=Math.PI/2*sx; wing.position.set(0.15*sx,0.75,0.6); g.add(wing); }
-    const knot=new THREE.Mesh(new THREE.BoxGeometry(0.1,0.13,0.1),mat(0x0e141b,{rough:0.5})); knot.position.set(0,0.75,0.63); g.add(knot);
+    const g=G(), black=mat(0x1c2530,{rough:0.5}), s=new THREE.Shape();
+    s.moveTo(0,.045); s.quadraticCurveTo(.12,.07,.23,.15); s.quadraticCurveTo(.29,.15,.28,.1); s.quadraticCurveTo(.255,0,.28,-.1); s.quadraticCurveTo(.29,-.15,.23,-.15); s.quadraticCurveTo(.12,-.07,0,-.045);
+    const wing=solid(s,.075,.02); for(const sx of [0,1]) put(g,wing,black,0,.8,.605).rotation.y=sx?Math.PI-.38:.38;   // follows the chest round
+    put(g,slab(.11,.13,.1,.03,.02),mat(0x0e141b,{rough:0.5}),0,.8,.625);
     return g;
   }
 
@@ -3866,6 +3994,10 @@ const Input = (() => {
   let throwQueued = false;
   let jumpQueued = false;
   let pickupQueued = false;
+  // Gamepad feed (written by the GAMEPAD script at the end of the page): analog
+  // forward/strafe in [-1,1], added to the keys in moveVector(). on = pad is the
+  // device in use (drives the local penguin's stride animation like pointer lock does).
+  const pad = { f:0, s:0, on:false };
   function baseSens(){ return CONFIG.camera.sensitivity * Settings.sensitivity * 0.0025; }
   // Launcher exit-confirm dialog open? Never toggle pause while it is showing.
   function glExitConfirmOpen(){
@@ -3946,11 +4078,20 @@ const Input = (() => {
     consumeJump(){ const j=jumpQueued; jumpQueued=false; return j; },
     consumePickup(){ const p=pickupQueued; pickupQueued=false; return p; },
     resetActions(){ throwQueued=false; jumpQueued=false; pickupQueued=false; },
+    // pad actions queue exactly like the mouse/Space do (throw + pickup only mid-fight)
+    pad,
+    padJump(){ jumpQueued=true; },
+    padThrow(){ if(Game && Game.phase==='fight') throwQueued=true; },
+    padPickup(){ if(Game && Game.phase==='fight') pickupQueued=true; },
+    padLook(dyaw, dpitch){
+      yaw -= dyaw;
+      pitch = Util.clamp(pitch + dpitch, CONFIG.camera.pitchMin, CONFIG.camera.pitchMax);
+    },
     moveVector(){
       const fx=Math.sin(yaw), fz=Math.cos(yaw);   // forward (W)
       const rx=Math.cos(yaw), rz=-Math.sin(yaw);  // right (D)
-      let f=(keys.KeyW?1:0)-(keys.KeyS?1:0);
-      let s=(keys.KeyA?1:0)-(keys.KeyD?1:0);
+      let f=(keys.KeyW?1:0)-(keys.KeyS?1:0)+pad.f;
+      let s=(keys.KeyA?1:0)-(keys.KeyD?1:0)+pad.s;
       let x=fx*f+rx*s, z=fz*f+rz*s;
       const len=Math.hypot(x,z);
       if(len>1){ x/=len; z/=len; }
@@ -3999,7 +4140,7 @@ Game = (() => {
   let sv=null;                 // survival run state (null when not in survival)
   let enemySeq=0;              // unique enemy id counter
   let practiceMode=false;      // target-practice layout (dummies lined up)
-  function addShake(a){ shake=Math.min(shake+a, 1.2); }
+  function addShake(a){ shake=Math.min(shake+a, 1.2); if(window.__ffRumble) window.__ffRumble(a); }
   // directional camera shove (world x/z) when the local player is knocked back; magnitude
   // scales with the blast force but is capped, and it eases back to centre in updateCamera.
   function addKick(nx,nz,force){
@@ -4010,7 +4151,7 @@ Game = (() => {
 
   function init(){
     if(inited) return; inited=true;
-    document.getElementById('pause-resume').addEventListener('click', ()=>{ Audio.click(); requestLock(); });
+    document.getElementById('pause-resume').addEventListener('click', ()=>{ Audio.click(); resumeLock(); });
     document.getElementById('pause-settings').addEventListener('click', ()=>{ Audio.click(); settingsReturn='pause'; Screens.show('settings'); });
     // Quitting mid-match is destructive (it tears down the net session / survival run),
     // so it goes through a confirm. "Yes" runs the exact same quitToMenu() as before.
@@ -4033,7 +4174,21 @@ Game = (() => {
       if(state==='playing' && phase!=='matchover' && !Input.locked && !Screens.anyVisible()){ requestLock(); }
     });
   }
-  function requestLock(){ return World.renderer.domElement.requestPointerLock?.(); }
+  // requestPointerLock returns a promise that rejects when the lock is refused (no user
+  // gesture — e.g. a gamepad press — or right after an Esc unlock). Mark it handled so
+  // it never surfaces as an unhandled rejection; callers that care still get it back.
+  function requestLock(){
+    const r=World.renderer.domElement.requestPointerLock?.();
+    if(r && r.catch) r.catch(()=>{});
+    return r;
+  }
+  // Resume from the pause menu: try to re-lock, and if the browser refuses, resume
+  // unlocked anyway (the canvas click re-acquires the lock on the next click).
+  function resumeLock(){
+    const r=requestLock();
+    const fb=()=>{ if(!document.pointerLockElement && state!=='idle') onLockChange(true); };
+    if(r && r.then) r.then(null, fb); else fb();
+  }
   // A multiplayer match is a live shared simulation — one player can't freeze it
   // for everyone. So in host/client mode, opening the pause menu does NOT stop the
   // sim or input: state stays 'playing', the host keeps simulating and the client
@@ -4066,7 +4221,10 @@ Game = (() => {
   // In MP this just toggles the menu overlay (see onLockChange) — never the sim.
   function togglePause(){
     if(isMP()){
-      if(mpMenuOpen){ requestLock(); } else { document.exitPointerLock?.(); }
+      // Without a live lock (refused, or a gamepad player) drive the overlay directly.
+      if(mpMenuOpen){ resumeLock(); }
+      else if(Input.locked){ document.exitPointerLock?.(); }
+      else { onLockChange(false); }
       return;
     }
     // Fallback when pointer lock isn't engaged/available (denied, iframe without the
@@ -4160,7 +4318,7 @@ Game = (() => {
     state='playing'; phase='countdown';
     enterMatchUI();
     buildScoresHUD(); buildFishHUD();
-    showCenter('', 'Click to lock mouse');
+    showCenter('', Input.pad.on ? 'Get ready…' : 'Click to lock mouse');   // a pad player has nothing to lock
     Audio.resume(); SFX.startMusic();
     // pointer lock will engage on the player's first click (no auto-gesture here)
   }
@@ -6392,7 +6550,7 @@ pickTagline();
 // THREE/Penguin/Cosmetics are exposed so the leaderboard (a classic <script>,
 // outside this module's scope) can draw each entry's penguin with the very
 // same code the Closet preview uses.
-window.__FLOE = { CONFIG, World, Screens, Settings, Audio, THREE, Penguin, Cosmetics, get Game(){ return Game; } };
+window.__FLOE = { CONFIG, World, Screens, Settings, Audio, THREE, Penguin, Cosmetics, Input, get Game(){ return Game; } };
 </script>
 
 <!-- ===== EXIT GAME (launcher) ===== -->
@@ -6773,6 +6931,213 @@ window.__FLOE = { CONFIG, World, Screens, Settings, Audio, THREE, Penguin, Cosme
     window.__ffLB = { refresh: doRefresh, onOpen: onOpen, onRun: onRun };
     doRefresh();
   });
+})();
+</script>
+
+<script>
+/* ==========================================================================
+   GAMEPAD — standard-mapping pad, Xbox labels.
+   Play:  left stick / D-pad move · right stick look · A jump · RT/RB throw fish
+          · LT/LB use pickup · Menu pause.
+   Menus: D-pad / left stick move a gold ring over the buttons (arrow keys too),
+          A (or Enter) presses, left/right adjusts a ringed slider, B backs out,
+          Menu = Esc.
+   The pad only feeds Input (the same local-player path as the keyboard/mouse)
+   and synthetic Escape keys; it never touches Net. Its own rAF so menus work
+   without sim frames. A button held across a menu↔play switch is ignored until
+   released. html.ff-haspad = a pad is connected (Chromium reports one only after
+   its first press); html.ff-pad = the pad is the device in use.
+   ========================================================================== */
+(function(){
+  var DZ = 0.18, YAW_RATE = 3.0, PITCH_RATE = 1.8;     // rad/s at full tilt, × stick sensitivity
+  var root = document.documentElement;
+  var cfg = { sens: 1, invertY: false };
+  try{ var s = JSON.parse(localStorage.getItem('floe_pad') || 'null');
+       if(s){ if(typeof s.sens === 'number') cfg.sens = Math.min(3, Math.max(0.2, s.sens)); cfg.invertY = !!s.invertY; } }catch(_){}
+  function saveCfg(){ try{ localStorage.setItem('floe_pad', JSON.stringify(cfg)); }catch(_){} }
+
+  var F = null, prev = [], stale = [], activeIdx = -1, lastUse = -1e9, hadPad = false;
+  var lastRoot = null, navEl = null, repDir = null, repAt = 0, lastT = 0, stickHeld = false;
+
+  function padMode(on){
+    if(root.classList.contains('ff-pad') === on) return;
+    root.classList.toggle('ff-pad', on);
+    if(F) F.Input.pad.on = on;
+  }
+  addEventListener('keydown', function(e){ if(e.isTrusted) padMode(false); }, true);
+  addEventListener('mousemove', function(e){
+    if(!e.isTrusted || !(e.movementX || e.movementY)) return;
+    padMode(false);
+    if(navEl){ navEl.classList.remove('ff-nav'); navEl = null; }   // hover takes over
+  }, true);
+
+  function setCtl(pad){ root.classList.toggle('ff-ctl-pad', pad); }
+
+  /* ---------- which surface is up ---------- */
+  function uiRoot(){
+    var ids = ['gl-exit-confirm', 'pause-quit-confirm'];
+    for(var i = 0; i < ids.length; i++){ var o = document.getElementById(ids[i]); if(o && o.style.display && o.style.display !== 'none') return o; }
+    var sc = document.querySelector('.screen.active');
+    return sc || null;
+  }
+  var SEL = 'button, input[type=range], .cz-item, .cz-sw, #join-roomlist .pchip, #lobby-code';
+  function items(r){
+    return Array.prototype.filter.call(r.querySelectorAll(SEL), function(e){
+      return !e.disabled && e.offsetParent !== null && e.getClientRects().length;
+    });
+  }
+  function ring(el){
+    if(navEl) navEl.classList.remove('ff-nav');
+    navEl = el || null;
+    if(navEl){ navEl.classList.add('ff-nav'); try{ navEl.scrollIntoView({ block: 'nearest' }); }catch(_){} }
+  }
+  function move(dir){
+    var r = uiRoot(); if(!r) return;
+    var list = items(r); if(!list.length) return;
+    if(!navEl || list.indexOf(navEl) < 0){ ring(list[0]); return; }
+    if(navEl.type === 'range' && (dir === 'left' || dir === 'right')){
+      var mn = +navEl.min || 0, mx = +navEl.max || 100, st = (mx - mn) / 20;
+      navEl.value = Math.max(mn, Math.min(mx, +navEl.value + (dir === 'right' ? st : -st)));
+      navEl.dispatchEvent(new Event('input', { bubbles: true }));
+      return;
+    }
+    var a = navEl.getBoundingClientRect(), ax = a.left + a.width / 2, ay = a.top + a.height / 2;
+    var best = null, bs = Infinity;
+    list.forEach(function(e){
+      if(e === navEl) return;
+      var b = e.getBoundingClientRect(), dx = b.left + b.width / 2 - ax, dy = b.top + b.height / 2 - ay;
+      var main = dir === 'down' ? dy : dir === 'up' ? -dy : dir === 'right' ? dx : -dx;
+      var side = (dir === 'down' || dir === 'up') ? Math.abs(dx) : Math.abs(dy);
+      if(main <= 2) return;
+      var sc = main + side * 2;
+      if(sc < bs){ bs = sc; best = e; }
+    });
+    if(best) ring(best);
+  }
+  function press(){
+    var r = uiRoot(); if(!r) return;
+    var list = items(r);
+    if(!navEl || list.indexOf(navEl) < 0){ ring(list[0]); return; }
+    if(navEl.type !== 'range') navEl.click();
+  }
+  function key(k){
+    var o = { key: k, code: k, bubbles: true, cancelable: true };
+    document.dispatchEvent(new KeyboardEvent('keydown', o));
+    document.dispatchEvent(new KeyboardEvent('keyup', o));
+  }
+  var BACK = { single: '[data-go="menu"]', mp: '[data-go="menu"]', join: '[data-go="mp"]', settings: '#settings-back',
+               closet: '#closet-back', fishing: '#fishing-back', lb: '#lb-back',
+               lobby: '#lobby-leave', victory: '#victory-back', survover: '#survover-menu' };
+  function back(){
+    var r = uiRoot(); if(!r) return;
+    if(!r.classList.contains('screen') || r.id === 'screen-pause'){ key('Escape'); return; }   // confirms / pause
+    var b = BACK[r.id.replace('screen-', '')], el = b && r.querySelector(b);
+    if(el) el.click();
+  }
+
+  // keyboard drives the same ring on menus (they were mouse-only)
+  var ARROW = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
+  document.addEventListener('keydown', function(e){
+    if(!e.isTrusted || !uiRoot()) return;
+    var t = e.target && e.target.tagName;
+    if(t === 'INPUT' || t === 'TEXTAREA') return;
+    if(ARROW[e.code]){ e.preventDefault(); move(ARROW[e.code]); }
+    else if(e.code === 'Enter' && navEl){ e.preventDefault(); press(); }
+  });
+
+  // controls toggle + pad-only settings
+  function wire(){
+    document.getElementById('ctl-kb').addEventListener('click', function(){ setCtl(false); });
+    document.getElementById('ctl-pad').addEventListener('click', function(){ setCtl(true); });
+    var sl = document.getElementById('set-pad-sens'), sv = document.getElementById('set-pad-sens-val'),
+        inv = document.getElementById('set-pad-invert');
+    function show(){ sl.value = Math.round(cfg.sens * 100); sv.textContent = cfg.sens.toFixed(1) + '×';
+                     inv.textContent = 'Invert look: ' + (cfg.invertY ? 'On' : 'Off'); }
+    sl.addEventListener('input', function(){ cfg.sens = sl.value / 100; show(); saveCfg(); });
+    inv.addEventListener('click', function(){ try{ F.Audio.click(); }catch(_){} cfg.invertY = !cfg.invertY; show(); saveCfg(); });
+    show();
+  }
+
+  // light rumble on camera shake, only for a pad used in the last 15 s
+  window.__ffRumble = function(a){
+    if(performance.now() - lastUse > 15000) return;
+    var p = (navigator.getGamepads ? navigator.getGamepads() : [])[activeIdx];
+    var va = p && p.vibrationActuator;
+    if(va && va.playEffect) try{ va.playEffect('dual-rumble', { duration: 110, strongMagnitude: Math.min(1, a * 0.5), weakMagnitude: Math.min(1, a) }).catch(function(){}); }catch(_){}
+  };
+
+  function stick(x, y, curve){
+    var m = Math.hypot(x, y); if(m < DZ) return [0, 0];
+    var k = Math.min(1, (m - DZ) / ((curve ? 1 : 0.9) - DZ)); if(curve) k *= k;
+    return [x / m * k, y / m * k];
+  }
+  function pressed(b){ return !!b && (b.pressed || b.value > 0.5); }
+
+  function tick(t){
+    requestAnimationFrame(tick);
+    var dt = Math.min(0.05, Math.max(0, (t - lastT) / 1000)); lastT = t;
+    if(!F){ F = window.__FLOE; if(!F) return; wire(); }
+    var Input = F.Input, Game = F.Game;
+    var pads = navigator.getGamepads ? navigator.getGamepads() : [], any = false, i, j, p;
+    // most recently used pad wins
+    for(i = 0; i < pads.length; i++){
+      p = pads[i]; if(!p || !p.connected) continue; any = true;
+      var busy = false;
+      for(j = 0; j < p.buttons.length && !busy; j++) if(pressed(p.buttons[j])) busy = true;
+      for(j = 0; j < p.axes.length && !busy; j++) if(Math.abs(p.axes[j]) > 0.5) busy = true;
+      if(busy && i !== activeIdx){ activeIdx = i; prev = []; stale = []; for(j = 0; j < p.buttons.length; j++) stale[j] = pressed(p.buttons[j]); }
+      if(activeIdx < 0 || !pads[activeIdx] || !pads[activeIdx].connected) activeIdx = i;
+    }
+    if(any !== hadPad){ hadPad = any; root.classList.toggle('ff-haspad', any); setCtl(any); if(!any){ padMode(false); activeIdx = -1; } }
+    p = any ? pads[activeIdx] : null;
+
+    var r = uiRoot(), playing = !r && Game && Game.state === 'playing';
+    if(r !== lastRoot){
+      // new surface: held buttons go stale; with the pad in use, ring its first item
+      lastRoot = r; repDir = null; stickHeld = true;
+      if(p) for(j = 0; j < p.buttons.length; j++) stale[j] = pressed(p.buttons[j]);
+      if(navEl) navEl.classList.remove('ff-nav'); navEl = null;
+      if(r && root.classList.contains('ff-pad')){ var l = items(r); if(l.length) ring(l[0]); }
+    }
+    if(!p){ Input.pad.f = Input.pad.s = 0; return; }
+
+    var B = p.buttons, now = [], edge = [];
+    for(j = 0; j < B.length; j++){
+      now[j] = pressed(B[j]);
+      if(!now[j]) stale[j] = false;
+      edge[j] = now[j] && !prev[j] && !stale[j];
+    }
+    prev = now;
+    var ax = p.axes, ls = stick(ax[0] || 0, ax[1] || 0, false), rs = stick(ax[2] || 0, ax[3] || 0, true);
+    var used = edge.some(Boolean) || ls[0] || ls[1] || rs[0] || rs[1] || now[12] || now[13] || now[14] || now[15];
+    if(used){ lastUse = performance.now(); padMode(true); }
+
+    if(playing){
+      var f = -ls[1] + (now[12] ? 1 : 0) - (now[13] ? 1 : 0), s = -ls[0] + (now[14] ? 1 : 0) - (now[15] ? 1 : 0);
+      Input.pad.f = Math.max(-1, Math.min(1, f)); Input.pad.s = Math.max(-1, Math.min(1, s));
+      if(rs[0] || rs[1]) Input.padLook(rs[0] * YAW_RATE * cfg.sens * dt, rs[1] * PITCH_RATE * cfg.sens * dt * (cfg.invertY ? -1 : 1));
+      if(edge[0]) Input.padJump();
+      if(edge[7] || edge[5]) Input.padThrow();
+      if(edge[6] || edge[4]) Input.padPickup();
+      if(edge[9]) key('Escape');
+      return;
+    }
+    Input.pad.f = Input.pad.s = 0;
+    if(!r) return;
+    var dir = now[12] || ls[1] < -0.5 ? 'up' : now[13] || ls[1] > 0.5 ? 'down' : now[14] || ls[0] < -0.5 ? 'left' : now[15] || ls[0] > 0.5 ? 'right' : null;
+    if(dir && stale[12 + ['up', 'down', 'left', 'right'].indexOf(dir)]) dir = null;
+    // a stick still tilted from gameplay is ignored until it returns to centre, like a held button
+    if(Math.abs(ls[0]) < 0.5 && Math.abs(ls[1]) < 0.5) stickHeld = false;
+    else if(stickHeld && !(now[12] || now[13] || now[14] || now[15])) dir = null;
+    if(dir !== repDir){ repDir = dir; if(dir){ move(dir); repAt = t + 400; } }
+    else if(dir && t >= repAt){ move(dir); repAt = t + 110; }
+    if(edge[0]) press();
+    else if(edge[1]) back();
+    else if(edge[9]) key('Escape');
+  }
+  requestAnimationFrame(tick);
+  addEventListener('gamepadconnected', function(){ lastRoot = undefined; });
+  addEventListener('gamepaddisconnected', function(){ lastRoot = undefined; });
 })();
 </script>
 </body>

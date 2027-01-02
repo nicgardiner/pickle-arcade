@@ -83,6 +83,19 @@ canvas{display:block;}
 #va-set input[type=range]{width:100%;accent-color:#f0c040;cursor:pointer;}
 #va-set-back{margin-top:6px;background:#332244;color:#bb88ff;border:1px solid #664488;padding:10px 24px;font-size:0.95em;border-radius:8px;cursor:pointer;font-weight:bold;}
 #va-set-back:hover{background:#443355;}
+/* Controls list in Settings; the Keyboard & mouse | Controller toggle shows only with a pad */
+#va-ctl{margin:4px 0 14px;border-top:1px solid #2a2a4a;padding-top:12px;}
+#va-ctl h3{color:#f0c040;font-size:1em;letter-spacing:1px;margin-bottom:8px;}
+#va-ctl .vac-list{display:grid;grid-template-columns:auto 1fr;gap:5px 14px;text-align:left;font-size:0.86em;color:#ccd4ff;}
+#va-ctl .vac-list b{color:#a0c8ff;font-weight:bold;}
+#va-ctl-tog{display:none;justify-content:center;gap:6px;margin-top:12px;}
+#va-ctl-tog button{background:#12122a;color:#7a86c8;border:1px solid #3a3a7a;padding:6px 12px;font-size:0.82em;border-radius:999px;cursor:pointer;}
+#va-ctl-tog button.on{background:#1e2a44;color:#f0c040;border-color:#f0c040;}
+#va-ctl.has-pad #va-ctl-tog{display:flex;}
+#va-ctl:not(.show-pad) .vac-list[data-k=pad],#va-ctl.show-pad .vac-list[data-k=kb]{display:none;}
+/* Gamepad / keyboard menu focus; pad-only labels swap in while the pad is the last device used */
+.pa-nav{outline:3px solid #f0c040 !important;outline-offset:3px;}
+html.va-pad .kb-only,html:not(.va-pad) .pad-only{display:none;}
 /* Hide the OS cursor during active gameplay; menus/popups restore it. */
 body.pa-ingame,body.pa-ingame *{cursor:none !important;}
 /* Global leaderboard overlay */
@@ -113,6 +126,76 @@ body.pa-ingame,body.pa-ingame *{cursor:none !important;}
 </style>
 </head>
 <body>
+<!-- SPLASH (generated: _dev/splash) -->
+<style>
+#splash { --s: clamp(7px, min(1vw, 1.7778vh), 40px); position: fixed; inset: 0; z-index: 2147483000; overflow: hidden; cursor: none; display: grid; place-items: center; transform: none; font: 400 var(--s)/1 system-ui, sans-serif; background: radial-gradient(circle at 50% 50%, #1a1a55, #07071a 80%); }
+#splash * { box-sizing: border-box; margin: 0; padding: 0; }
+#splash .sp-box { position: relative; font-size: calc(var(--s) * 1.5); }
+#splash .sp-box * { position: absolute; display: block; max-width: none; max-height: none; min-width: 0; overflow: visible; }
+#splash .sp-by { position: absolute; left: 0; right: 0; top: 66%; text-align: center; white-space: nowrap; font: 600 max(16px, calc(var(--s) * 1.35))/1.2 system-ui, sans-serif; }
+#splash.go { animation: sp-out .22s ease-in both; }
+@keyframes sp-out { to { opacity: 0; } }
+@keyframes sp-spin { to { transform: rotate(1turn); } }
+@keyframes sp-bob { 0%, 100% { transform: translateY(.3em); } 50% { transform: translateY(-.3em); } }
+@keyframes sp-blink { 50% { opacity: .15; } }
+#splash .sp-st{background:#a9b8ff;border-radius:1em;animation:spk-st 1s linear infinite}#splash .sp-fl{transform-origin:50% 0;animation:spk-fl .14s infinite alternate}#splash .sp-sh{animation:sp-bob 1.6s ease-in-out infinite}
+@keyframes spk-st{0%{transform:translateY(-1em);opacity:0}25%,75%{opacity:.8}100%{transform:translateY(9em);opacity:0}}@keyframes spk-fl{to{transform:scale(.8,.6)}}
+</style>
+<div id="splash" data-min="500" data-out="230" role="status" aria-label="Loading"><div class="sp-box" style="width:8em;height:10em"><i class="sp-st" style="left:0em;top:0em;width:0.12em;height:1.8em;animation-delay:-0.1s"></i><i class="sp-st" style="left:1.3em;top:0em;width:0.12em;height:1.8em;animation-delay:-0.5s"></i><i class="sp-st" style="left:2.4em;top:0em;width:0.12em;height:1.8em;animation-delay:-0.8s"></i><i class="sp-st" style="left:5.7em;top:0em;width:0.12em;height:1.8em;animation-delay:-0.3s"></i><i class="sp-st" style="left:6.8em;top:0em;width:0.12em;height:1.8em;animation-delay:-0.65s"></i><i class="sp-st" style="left:7.8em;top:0em;width:0.12em;height:1.8em;animation-delay:-0.95s"></i><svg class="sp-fl" viewBox="0 0 11 24" style="left:3.45em;top:6.9em;width:1.1em;height:2.4em;"><path d="M0 0H11L5.5 24Z" fill="#ffb52e" /><path d="M3 0H8L5.5 13Z" fill="#fff2b8" /></svg><svg class="sp-sh" viewBox="0 0 40 48" style="left:2em;top:2.4em;width:4em;height:4.8em;"><g stroke="#0b1030" stroke-width="2" stroke-linejoin="round" stroke-linecap="round"><path d="M20 1L27 24L39 38V44L26 41L20 46L14 41L1 44V38L13 24Z" fill="#7fa6ff" /><path d="M20 12L24 26L20 32L16 26Z" fill="#f0c040" /></g></svg></div></div>
+<script>
+// Loading screen core (same in every game; source: _dev/splash/core.js). The markup above is on screen from the first
+// paint and lifts by itself once the page has loaded and drawn a few frames (data-on="selector": also wait for that element;
+// data-manual: the game calls SPLASH.done()). CSS animations named sp-load* are progress: done() runs them quickly to their
+// end, adds .go (the fade), then removes everything after data-out ms. Any key, click or pad button skips the data-min
+// wait. While it is up no key, click or pad button reaches the game.
+window.SPLASH = (() => {
+  const el = document.getElementById('splash'), RUN = 200, eat = ['keydown', 'keyup', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend', 'wheel'];
+  let t0 = performance.now(), ready = false, skipped = false, going = false, loaded = false, n = 0, held = false, modal = null;
+  // Outside <body> (some games move everything in it into a scaled stage) and in the top layer (nothing draws above it).
+  const raise = () => { if (!el.showPopover) return; el.popover = 'manual'; if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); };
+  el.style.cssText += ';width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;padding:0';
+  document.documentElement.append(el);
+  raise();
+  requestAnimationFrame(() => { t0 = performance.now(); });
+  const pads = navigator.getGamepads ? navigator.getGamepads.bind(navigator) : () => [], pressed = () => [...pads()].some((p) => p && p.buttons.some((b) => b.pressed));
+  navigator.getGamepads = () => (SP.up || (held && (held = pressed())) ? [] : pads());   // a button held through the lift counts once let go
+  const hush = (e) => { e.stopImmediatePropagation(); if (e.type === 'keydown' || e.type === 'pointerdown') SP.skip(); };
+  const end = () => { if (!SP.up) return; held = pressed(); SP.up = false; for (const t of eat) removeEventListener(t, hush, true); el.remove(); };
+  const go = () => {
+    if (going || !ready) return;
+    const wait = skipped ? 0 : t0 + +el.dataset.min - performance.now();
+    if (wait > 0) return void setTimeout(go, wait);
+    going = true;
+    let run = 0;
+    for (const a of el.getAnimations({ subtree: true })) {
+      const left = /^sp-load/.test(a.animationName) ? a.effect.getComputedTiming().endTime - a.currentTime : 0;
+      if (left > RUN) { a.updatePlaybackRate(left / RUN); run = RUN; }
+    }
+    setTimeout(() => {
+      el.classList.add('go');
+      setTimeout(end, +el.dataset.out);
+    }, run);
+  };
+  const SP = { up: true, skip() { skipped = true; go(); }, done() { if (ready) return; ready = true; go(); }, end };
+  for (const t of eat) addEventListener(t, hush, { capture: true, passive: false });
+  if ('manual' in el.dataset) addEventListener('error', () => { if (!ready) end(); });   // a game that failed to start can't call done()
+  addEventListener('load', () => { loaded = true; });
+  addEventListener('DOMContentLoaded', () => setTimeout(() => { loaded = true; }, 2500));   // offline, a web font can hold 'load' back
+  requestAnimationFrame(function tick() {
+    if (!SP.up) return;
+    requestAnimationFrame(tick);
+    const m = document.querySelector('dialog:modal');   // a <dialog> the game opened meanwhile went on top: go back over it
+    if (m && m !== modal) { modal = m; raise(); }
+    if (!skipped && pressed()) SP.skip();
+    if ('manual' in el.dataset || !loaded) return;
+    if (el.dataset.on && performance.now() - t0 < 15000 && !document.querySelector(el.dataset.on)) return;
+    if (++n > 4) SP.done();
+  });
+  return SP;
+})();
+</script>
+<script>for (let i = 0; i < 4; i++) document.write('<scr' + 'ipt src="data:text/javascript,' + i + '"></scr' + 'ipt>');</script>
+<!-- /SPLASH -->
 <div id="game-outer">
 <div id="side-bar">
   <h3 id="abhdr">Abilities</h3>
@@ -141,7 +224,7 @@ body.pa-ingame,body.pa-ingame *{cursor:none !important;}
     <p>Survive the void. Enemies evolve, bosses strike every 90s —<br>
     and at 600s the void itself collapses.<br>
     Build your ship: <span style="color:#f0c040">6 ability slots</span>, evolutions for synergies.</p>
-    <p style="color:#888;font-size:0.82em">WASD to move &nbsp;|&nbsp; Auto-attack nearest enemy</p>
+    <p style="color:#888;font-size:0.82em"><span class="kb-only">WASD</span><span class="pad-only">Left stick</span> to move &nbsp;|&nbsp; Auto-attack nearest enemy</p>
     <div class="btnrow btnrow-menu">
       <button id="startBtn">START GAME</button>
       <button id="lbBtn">🏆 LEADERBOARDS</button>
@@ -154,7 +237,7 @@ body.pa-ingame,body.pa-ingame *{cursor:none !important;}
 <div id="gl-pause-overlay" onclick="if(event.target===this)glTogglePause()">
   <div style="text-align:center">
     <div class="glp-title">⏸ PAUSED</div>
-    <div class="glp-sub">Esc or P to resume</div>
+    <div class="glp-sub"><span class="kb-only">Esc or P</span><span class="pad-only">Menu or B</span> to resume</div>
     <div class="glp-row">
       <button id="gl-pause-resume" onclick="glSetPaused(false)">▶ RESUME</button>
       <button id="gl-pause-set">⚙ SETTINGS</button>
@@ -167,6 +250,12 @@ body.pa-ingame,body.pa-ingame *{cursor:none !important;}
     <h2>⚙ SETTINGS</h2>
     <label>Music <input type="range" id="va-set-music" min="0" max="100" step="1"> <b id="va-set-music-v"></b></label>
     <label>SFX <input type="range" id="va-set-sfx" min="0" max="100" step="1"> <b id="va-set-sfx-v"></b></label>
+    <div id="va-ctl">
+      <h3>CONTROLS</h3>
+      <div class="vac-list" data-k="kb"><b>Move</b><span>WASD / Arrow keys</span><b>Attack</b><span>Automatic</span><b>Pause</b><span>Esc / P</span><b>Menus</b><span>Mouse, or arrows + Enter</span></div>
+      <div class="vac-list" data-k="pad"><b>Move</b><span>Left stick / D-pad</span><b>Attack</b><span>Automatic</span><b>Pause</b><span>Menu</span><b>Menus</b><span>D-pad + A · B back</span></div>
+      <div id="va-ctl-tog"><button type="button" data-k="kb">Keyboard &amp; mouse</button><button type="button" data-k="pad">Controller</button></div>
+    </div>
     <button id="va-set-back">◀ BACK</button>
   </div>
 </div>
@@ -580,8 +669,9 @@ function stopMusic(){
 
 function scheduleMusicLoop(){
   if(!musicPlaying||!musicAC||!musicGain)return;
-  const LOOKAHEAD=0.15,SCHEDULE_INTERVAL=80;
+  const LOOKAHEAD=1.2,SCHEDULE_INTERVAL=50;   // written well ahead, so a busy PC cuts no hole; stopMusic unplugs what is written
   const beat=60/currentBPM;
+  while(nextBeatTime<musicAC.currentTime){nextBeatTime+=beat;beatCount++;}   // after a long freeze: skip on, in step
   while(nextBeatTime<musicAC.currentTime+LOOKAHEAD){
     const bar=Math.floor(beatCount/4)%4;
     const b=beatCount%4;
@@ -817,7 +907,7 @@ function showDevPassword(){
       <p>Survive the void. Enemies evolve, bosses strike every 90s —<br>
       and at 600s the void itself collapses.<br>
       Build your ship: <span style="color:#f0c040">6 ability slots</span>, evolutions for synergies.</p>
-      <p style="color:#888;font-size:0.82em">WASD to move &nbsp;|&nbsp; Auto-attack nearest enemy</p>
+      <p style="color:#888;font-size:0.82em"><span class="kb-only">WASD</span><span class="pad-only">Left stick</span> to move &nbsp;|&nbsp; Auto-attack nearest enemy</p>
       <div class="btnrow btnrow-menu">
         <button id="startBtn">START GAME</button>
         <button id="lbBtn">🏆 LEADERBOARDS</button>
@@ -1340,7 +1430,8 @@ function update(dt){
   let mx=0,my=0;
   if(KEYS['w']||KEYS['arrowup'])my-=1;if(KEYS['s']||KEYS['arrowdown'])my+=1;
   if(KEYS['a']||KEYS['arrowleft'])mx-=1;if(KEYS['d']||KEYS['arrowright'])mx+=1;
-  let ml=Math.hypot(mx,my)||1;
+  let pm=window.__vaPadMove;if(pm){mx+=pm.x;my+=pm.y;} // gamepad: analog, magnitude 0..1 (pad script at the end)
+  let ml=Math.max(1,Math.hypot(mx,my)); // keys: unit speed; a half-tilted stick: half speed
   if(mx||my){p.x+=mx/ml*p.spd*60*dt;p.y+=my/ml*p.spd*60*dt;p.facing=Math.atan2(my,mx);p.velx=mx/ml*p.spd*60;p.vely=my/ml*p.spd*60;}
   else{p.velx=0;p.vely=0;}
   let ci=G.collapse; // player stays clamped to the shrinking live zone
@@ -1983,6 +2074,129 @@ wireLbBtn();
     else{let b=document.getElementById('lbBtn');if(b)b.onclick=open;}
     doRefresh(); // warm the board + reconcile any pre-leaderboard local best at boot
   }); // whenSDK
+})();
+</script>
+<script>
+/* Gamepad + keyboard menu navigation (2026-12-18).
+   Play: left stick (radial deadzone, analog speed) or D-pad moves; attacks stay automatic; Menu pauses.
+   Menus (main, level-up cards, pause, settings, leaderboard, game over, exit confirm): D-pad / stick / arrow keys
+   move a gold focus ring, A / Enter presses it, B = Esc (back / resume), left-right adjust a focused slider.
+   Polls on its own rAF so menus work while the sim is stopped. Presses are edges: a button held across a screen
+   change does nothing until released. The most recently used pad wins. */
+(function(){
+  const $=id=>document.getElementById(id), DEAD=0.18, DIR=0.5;
+  let padIdx=-1, prev={}, rep={k:null,t:0}, lastT=performance.now(), usedAt=-1e9, navEl=null, lastShake=0, rumbleT=0, lastSurf=undefined, surfT=0;
+  const pads=()=>[...(navigator.getGamepads?navigator.getGamepads():[])].filter(p=>p&&p.connected!==false);
+  const busy=p=>p.buttons.some(b=>b.pressed)||Math.hypot(p.axes[0]||0,p.axes[1]||0)>DEAD;
+  const shown=el=>el&&el.getClientRects().length>0;
+  // the topmost open UI surface, or null during play
+  function surface(){
+    const xc=$('gl-exit-confirm');if(xc&&xc.style.display==='flex')return xc;
+    for(const id of ['va-set','va-lb'])if($(id)&&$(id).classList.contains('show'))return $(id);
+    const pz=$('gl-pause-overlay');if(pz&&pz.style.display==='flex')return pz;
+    const ov=$('overlay');if(ov&&!ov.classList.contains('hidden'))return ov;
+    return null;
+  }
+  const items=s=>[...s.querySelectorAll('button:not([disabled]),.card,input[type=range]')].filter(shown);
+  function setNav(el){
+    if(navEl)navEl.classList.remove('pa-nav');
+    navEl=el;if(!el)return;
+    el.classList.add('pa-nav');   // a class, not DOM focus: native Enter/Space/arrow handling never doubles up
+  }
+  // spatial: nearest item whose centre lies in that direction (off-axis distance counts double); else stay
+  function move(dir){
+    const s=surface();if(!s)return false;
+    const list=items(s);if(!list.length)return false;
+    if(!navEl||!list.includes(navEl)){setNav(list[0]);return true;}
+    if(navEl.type==='range'&&(dir==='left'||dir==='right')){
+      navEl.value=Math.max(0,Math.min(100,+navEl.value+(dir==='right'?5:-5)));
+      navEl.dispatchEvent(new Event('input',{bubbles:true}));return true;
+    }
+    const r=navEl.getBoundingClientRect(),cx=r.left+r.width/2,cy=r.top+r.height/2;
+    const [dx,dy]={left:[-1,0],right:[1,0],up:[0,-1],down:[0,1]}[dir];
+    let best=null,bs=Infinity;
+    for(const el of list){
+      if(el===navEl)continue;
+      const q=el.getBoundingClientRect(),ex=q.left+q.width/2-cx,ey=q.top+q.height/2-cy;
+      const along=ex*dx+ey*dy,off=Math.abs(ex*dy-ey*dx);
+      if(along<=4)continue;
+      const sc=along+off*2;if(sc<bs){bs=sc;best=el;}
+    }
+    if(best)setNav(best);
+    return true;
+  }
+  function press(){
+    const s=surface();if(!s)return false;
+    const list=items(s);
+    if(!navEl||!list.includes(navEl)){if(list.length)setNav(list[0]);return true;}
+    if(navEl.type!=='range')navEl.click();
+    return true;
+  }
+  const esc=()=>{for(const ty of ['keydown','keyup'])document.dispatchEvent(new KeyboardEvent(ty,{key:'Escape',code:'Escape',bubbles:true}));};
+  // keyboard drives the same focus ring on menus (they were mouse-only)
+  addEventListener('keydown',e=>{
+    if(e.isTrusted)document.documentElement.classList.remove('va-pad');
+    const t=e.target;if(t&&(t.tagName==='INPUT'&&t.type!=='range'||t.tagName==='TEXTAREA'))return;   // dev password box
+    if(!surface())return;
+    const dir={ArrowUp:'up',ArrowDown:'down',ArrowLeft:'left',ArrowRight:'right'}[e.key];
+    if(dir){if(move(dir))e.preventDefault();}
+    else if(e.key==='Enter'||e.key===' '){if(press())e.preventDefault();}   // preventDefault: no second native click
+  },true);
+  addEventListener('mousemove',()=>{document.documentElement.classList.remove('va-pad');if(navEl){navEl.classList.remove('pa-nav');navEl=null;}});
+  // Controls toggle (Settings): opens on the controller list; only there while a pad is connected
+  const ctl=$('va-ctl');
+  function syncCtl(){
+    const has=pads().length>0;
+    if(has!==ctl.classList.contains('has-pad')){ctl.classList.toggle('has-pad',has);ctl.classList.toggle('show-pad',has);markTog();}
+  }
+  function markTog(){for(const b of ctl.querySelectorAll('#va-ctl-tog button'))b.classList.toggle('on',(b.dataset.k==='pad')===ctl.classList.contains('show-pad'));}
+  ctl.addEventListener('click',e=>{const b=e.target.closest('#va-ctl-tog button');if(!b)return;ctl.classList.toggle('show-pad',b.dataset.k==='pad');markTog();});
+  document.addEventListener('click',e=>{if(e.target.closest&&e.target.closest('#setBtn,#gl-pause-set')&&ctl.classList.contains('has-pad')){ctl.classList.add('show-pad');markTog();}});
+  addEventListener('gamepadconnected',syncCtl);addEventListener('gamepaddisconnected',syncCtl);
+  function tick(now){
+    const dt=Math.min(0.1,(now-lastT)/1000);lastT=now;
+    syncCtl();
+    const all=pads(),cur=all.find(p=>p.index===padIdx),used=cur&&busy(cur)?cur:all.find(busy);
+    if(used){if(used.index!==padIdx)prev={};padIdx=used.index;usedAt=now;document.documentElement.classList.add('va-pad');}
+    const p=all.find(q=>q.index===padIdx);
+    const s=surface(),ui=!!s;
+    if(s!==lastSurf){   // a screen opened / closed: with the pad in use, ring its first item (SETTINGS again after Settings closes)
+      const back=lastSurf&&lastSurf.id==='va-set'&&s&&s.querySelector('#setBtn,#gl-pause-set');
+      const ring=document.documentElement.classList.contains('va-pad')||(shown(back)&&navEl);   // keyboard ring in Settings comes back too
+      lastSurf=s;surfT=now;rep.k=null;   // a direction held into a new screen doesn't repeat there
+      setNav(s&&ring?(shown(back)?back:items(s)[0]||null):null);
+    }
+    let mv=null;
+    if(p){
+      const b=i=>!!(p.buttons[i]&&p.buttons[i].pressed);
+      let lx=p.axes[0]||0,ly=p.axes[1]||0;const m=Math.hypot(lx,ly);
+      if(m<DEAD){lx=ly=0;}else{const k=Math.min(1,(m-DEAD)/(1-DEAD))/m;lx*=k;ly*=k;}   // radial deadzone, rescaled 0..1
+      const dx=(b(15)?1:0)-(b(14)?1:0),dy=(b(13)?1:0)-(b(12)?1:0);
+      mv={x:lx+dx,y:ly+dy};if(!mv.x&&!mv.y)mv=null;
+      const d={up:b(12)||ly<-DIR,down:b(13)||ly>DIR,left:b(14)||lx<-DIR,right:b(15)||lx>DIR,a:b(0),b:b(1),menu:b(9)};
+      const edge=k=>d[k]&&!prev[k];
+      if(ui&&now-surfT<300)prev.a=d.a;   // a 0.3 s grace after a screen opens: a stray A press doesn't pick anything
+      if(ui){
+        for(const k of ['up','down','left','right'])if(edge(k)){move(k);rep={k,t:0.4};}
+        if(rep.k&&d[rep.k]){rep.t-=dt;if(rep.t<=0){move(rep.k);rep.t=0.11;}}else rep.k=null;
+        if(edge('a'))press();
+        if(edge('b'))esc();
+      }
+      if(edge('menu'))esc();   // pause / resume (Esc's handler only toggles mid-run)
+      prev=d;
+      // light rumble when the screen shakes (hits, bosses, collapse), for a pad used in the last 15 s
+      const sh=(typeof G!=='undefined'&&G&&G.shake)||0;
+      if(sh>lastShake+1&&now-usedAt<15000&&now>rumbleT&&p.vibrationActuator&&!ui){
+        rumbleT=now+120;const a=Math.min(1,sh/12);
+        try{const r=p.vibrationActuator.playEffect('dual-rumble',{duration:Math.round(80+160*a),strongMagnitude:a*0.6,weakMagnitude:Math.min(1,a)});if(r&&r.catch)r.catch(()=>{});}catch(e){}
+      }
+      lastShake=sh;
+    }
+    window.__vaPadMove=mv;
+    requestAnimationFrame(tick);
+  }
+  markTog();
+  requestAnimationFrame(tick);
 })();
 </script>
 </body>

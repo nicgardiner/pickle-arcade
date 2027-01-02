@@ -553,8 +553,9 @@ check('achievements & stats', () => {
 /* ── 6. JavaScript syntax ────────────────────────────────────────────────── */
 const STANDALONE_JS = [
   'main.js', 'preload.js', 'renderer.js', 'feedback.js',
-  'leaderboard-sdk.js', 'lobby-sdk.js', 'playerdata-store.js', 'bonus-cover-popup.js',
+  'leaderboard-sdk.js', 'lobby-sdk.js', 'playerdata-store.js', 'cover-thumbs.js', 'bonus-cover-popup.js', 'dub-import.js',
   'web/web-shim.js', 'web/gamesdk-web.js', 'web/console-redirect.js', 'web/build-site.mjs',
+  'web/console-bridge.js', 'web/console/console-pad.js',
 ];
 
 check('javascript syntax', () => {
@@ -664,7 +665,7 @@ check('versions', () => {
 /* ── 10. Dependencies & build exclusions ─────────────────────────────────── */
 const ALLOWED_DEPS = new Set(['electron-updater']);
 const REQUIRED_EXCLUSIONS = [
-  '!_dev/**', '!web/**', '!site/**', '!console-site/**', '!.github/**',
+  '!_dev/**', '!web/**', '!site/**', '!.github/**',
   '!.claude/**', '!test/**', '!**/*.vbs', '!playerdata.json', '!black_knight_16.html',
 ];
 
@@ -695,7 +696,7 @@ check('dependencies & build.files', () => {
 const ROOT_ALWAYS = new Set([
   // launcher
   'index.html', 'splash.html', 'style.css', 'renderer.js', 'preload.js', 'main.js',
-  'feedback.js', 'leaderboard-sdk.js', 'lobby-sdk.js', 'playerdata-store.js', 'bonus-cover-popup.js',
+  'feedback.js', 'leaderboard-sdk.js', 'lobby-sdk.js', 'playerdata-store.js', 'cover-thumbs.js', 'bonus-cover-popup.js', 'dub-import.js',
   // data
   'games.json', 'changelog.json', 'playerdata.json', 'firestore.rules',
   'package.json', 'package-lock.json',
@@ -705,7 +706,7 @@ const ROOT_ALWAYS = new Set([
   'black_knight_16.html',
   // directories
   'covers', 'assets', 'vendor', 'build', 'node_modules', 'dist', 'site', 'test',
-  '_dev', '_to_delete', '.git', '.github', '.claude', 'web', 'console-site', 'partners',
+  '_dev', '_to_delete', '.git', '.github', '.claude', 'web', 'partners',
 ]);
 
 check('root shippability', () => {
@@ -722,8 +723,14 @@ check('root shippability', () => {
  * Every reference must exist with exact case (the Pages build is Linux), and
  * so must every `three/addons/…` import mapped into vendor/ and every relative
  * import inside the vendored files themselves. A game loading an engine from a
- * CDN fails: it would show a black screen offline. */
-const ENGINE_CDN = /https?:\/\/[^"'`\s)]*(?:three(?:\.js\/|@|\.module|\.min)|cannon)[^"'`\s)]*/gi;
+ * CDN fails: it would show a black screen offline.
+ * PeerJS (vendor/peerjs-1.5.4, 2026-12-18) too: a first-party game or lobby-sdk.js
+ * loading it from a CDN fails. Partner games (partners/<partner>/<id>/) are the
+ * partner's call, so they're exempt; lobby-sdk.js's one CDN *fallback* is allowed. */
+const ENGINE_CDN = /https?:\/\/[^"'`\s)]*(?:three(?:\.js\/|@|\.module|\.min)|cannon|peerjs(?:@|\/\d|\.min\.js))[^"'`\s)]*/gi;
+const PARTNER_IDS = new Set(fs.existsSync(path.join(ROOT, 'partners')) ? fs.readdirSync(path.join(ROOT, 'partners'), { withFileTypes: true })
+  .filter(d => d.isDirectory()).flatMap(d => fs.readdirSync(path.join(ROOT, 'partners', d.name), { withFileTypes: true })
+  .filter(e => e.isDirectory()).map(e => e.name)) : []);
 
 function existsExact(rel) {
   let dir = ROOT;
@@ -745,10 +752,18 @@ check('vendored engines', () => {
   const used = new Set();
   const want = (where, rel) => { used.add(rel); if (!existsExact(rel)) fail(where, `references ${rel}, which is not in vendor/ (check the path and its case)`); };
 
+  // lobby-sdk.js resolves vendor/… against its own URL (no ./ prefix) and keeps exactly one CDN fallback
+  if (existsExact('lobby-sdk.js')) {
+    const sdk = read('lobby-sdk.js');
+    for (const m of sdk.matchAll(/["'](vendor\/[^"']+)["']/g)) want('lobby-sdk.js', m[1]);
+    const cdn = [...sdk.matchAll(ENGINE_CDN)];
+    if (cdn.length > 1) fail('lobby-sdk.js', `${cdn.length} CDN engine URLs — only the PeerJS fallback is allowed`);
+    if (cdn.length && !/vendor\/peerjs-/.test(sdk)) fail('lobby-sdk.js', `loads ${cdn[0][0]} from a CDN with no vendor/ copy first`);
+  }
   for (const g of LOCAL_GAMES) {
     const html = gameHtml(g); if (!html) continue;
     // a /wiki/ page is docs (three's own comments link the TSL wiki in bundled builds), never a loadable engine
-    for (const m of html.matchAll(ENGINE_CDN)) if (!m[0].includes('/wiki/')) fail(g.fileName, `loads ${m[0]} from a CDN — vendor it (CLAUDE.md "Vendored engines")`);
+    for (const m of html.matchAll(ENGINE_CDN)) if (!m[0].includes('/wiki/') && !(PARTNER_IDS.has(g.id) && /peerjs/i.test(m[0]))) fail(g.fileName, `loads ${m[0]} from a CDN — vendor it (CLAUDE.md "Vendored engines")`);
     for (const m of html.matchAll(/\.\/vendor\/[^"'`\s)]+/g)) if (!m[0].endsWith('/')) want(g.fileName, m[0].slice(2));
     // importmap prefixes pointing into vendor/ (e.g. "three/addons/") → every import that uses them
     for (const b of html.matchAll(/<script[^>]*type=["']importmap["'][^>]*>([\s\S]*?)<\/script>/gi)) {
@@ -771,6 +786,78 @@ check('vendored engines', () => {
     }
   }
   for (const f of files) if (!used.has(f) && !/\/LICENSE$/.test(f)) warn(f, 'no game uses this vendored file — delete it');
+});
+
+/* ── 13. Gamepad flag → Console Edition ──────────────────────────────────── */
+/* games.json "gamepad": true lists a game on the Console Edition (site/xbox/,
+ * web/console/) and gets console-bridge.js injected into its site page. The
+ * flag must be backed by real pad code, and a game that reads the pad but has
+ * no flag is surfaced so onboarding decides (true after a pad review, or false).
+ * Bundled builds (Glitchline) carry their modules as base64 data: URLs. */
+const SPLASH_BLOCK = /<!-- SPLASH \(generated[^]*?<!-- \/SPLASH -->/g;
+function withDataModules(html) {
+  let out = html;
+  for (const m of html.matchAll(/data:text\/javascript;base64,([A-Za-z0-9+/=]+)/g)) {
+    try { out += '\n' + Buffer.from(m[1], 'base64').toString('utf8'); } catch {}
+  }
+  return out;
+}
+check('gamepad (console edition)', () => {
+  for (const g of GAMES) {
+    if (g && g.gamepad !== undefined && typeof g.gamepad !== 'boolean') fail(`games.json:${g.id}`, '`gamepad` must be true or false');
+  }
+  for (const g of LOCAL_GAMES) {
+    const html = gameHtml(g); if (html == null) continue;
+    const uses = /getGamepads/.test(withDataModules(html.replace(SPLASH_BLOCK, '')));   // the loading screen guards the pad in every game
+    if (g.gamepad === true && !uses) fail(g.fileName, 'games.json says "gamepad": true, but the game never calls navigator.getGamepads()');
+    if (g.gamepad === undefined && uses) warn(g.fileName, 'reads the gamepad but games.json has no "gamepad" flag: true lists it on the Console Edition (after a pad review), false keeps it off');
+  }
+  for (const f of ['web/console/index.html', 'web/console/console-pad.js', 'web/console/console.css', 'web/console-bridge.js']) {
+    if (!existsExact(f)) fail(f, 'missing: the Console Edition ships with the site');
+  }
+  if (existsExact('web/console/index.html')) {
+    const shell = read('web/console/index.html');
+    for (const b of scriptBlocks(shell)) {
+      if (hasSrc(b.attrs)) continue;
+      const e = compileClassic(b.code, 'web/console/index.html');
+      if (e) fail(`web/console/index.html:${lineOf(shell, b.codeStart)}`, `${e.name}: ${e.message}`);
+    }
+  }
+});
+
+/* ── 14. Loading screens ─────────────────────────────────────────────────── */
+/* Every game opens on a small themed loader (kit: _dev/splash, partners: splash.html).
+ * main.js uses the last hex of its `#splash { … background: … }` rule as the window
+ * colour. A game by someone else has to name its developer on it. */
+const OWN_LOADER = new Set(['hoop_fever', 'blackout', 'closing_time']);   // these draw their own
+check('loading screens', () => {
+  for (const g of LOCAL_GAMES) {
+    const html = gameHtml(g); if (html == null) continue;
+    const own = OWN_LOADER.has(g.id), blocks = html.match(SPLASH_BLOCK) || [];
+    if (!own && blocks.length !== 1) { fail(g.fileName, `has ${blocks.length} loading screens, needs exactly 1 (_dev/splash/NOTES.md; partner games: partners/onboarder/splash-template.html)`); continue; }
+    if (!own && !/#splash \{[^}]*?background:[^;}]*#[0-9a-f]{6}\b/i.test(blocks[0])) fail(g.fileName, 'the loading screen has no `#splash { … background: … #rrggbb … }` rule (main.js reads the window colour from it)');
+    if (g.developer && !(own ? html : blocks[0].replace(/<style>[^]*?<\/style>/g, '')).toLowerCase().includes(`by ${g.developer.toLowerCase()}`)) fail(g.fileName, `the loading screen must credit its developer ("… by ${g.developer}")`);
+  }
+});
+
+/* ── 15. Audio timing ────────────────────────────────────────────────────── */
+/* Sound that stutters on a busy PC (2026-12-23): music written under 0.6 s ahead of the clock, or a 10 ms buffer
+ * asked for by a game that is no instrument. The static half only; the live half is game-audio/load.cjs
+ * (.claude/skills/game-audio/SKILL.md, "It must not stutter"). */
+const INSTRUMENTS = new Set(['rooftop_jam', 'doodle_tunes']);   // the player performs on them: 10 ms, and a short clock where needed
+const MIN_LEAD = 0.6;
+check('audio timing', () => {
+  for (const g of LOCAL_GAMES) {
+    if (INSTRUMENTS.has(g.id)) continue;
+    const html = gameHtml(g); if (html == null) continue;
+    const src = withDataModules(html).replace(/base64,[A-Za-z0-9+/=]{200,}/g, '');
+    if (!/AudioContext/.test(src)) continue;
+    if (/latencyHint\s*:\s*\\?["'`]interactive/.test(src)) fail(g.fileName, "asks for latencyHint 'interactive' (a 10 ms buffer crackles on a busy PC): leave latencyHint out");
+    const num = (e) => /^\.?\d/.test(e) ? +e : e.length > 3 ? +(new RegExp('\\b' + e.split('.').pop() + '\\s*[:=]\\s*(\\d*\\.?\\d+)').exec(src) || [])[1] : NaN;   // (a minified name can't be followed)
+    const short = new Set();
+    for (const m of src.matchAll(/while\s*\([^(){};]{0,80}<=?\s*[\w$.]*(?:currentTime|\bnow)\s*\+\s*([\w$.]+)/g)) { const n = num(m[1]); if (n < MIN_LEAD) short.add(n); }
+    if (short.size) fail(g.fileName, `writes its music only ${[...short].join(' / ')} s ahead: any hitch cuts a hole in it. Write ≥ 1 s ahead (.claude/skills/game-audio/SKILL.md, "It must not stutter")`);
+  }
 });
 
 /* ────────────────────────────────────────────────────────────────────────────

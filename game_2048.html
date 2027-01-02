@@ -545,9 +545,8 @@
   .confirm-actions { display: flex; gap: 12px; justify-content: flex-end; }
 
   /* ── SETTINGS MODAL ── */
-  .menu-pair { display: flex; gap: 10px; }
-  .menu-pair .btn { padding-left: 28px; padding-right: 28px; }
   .settings-modal { max-width: 400px; }
+  .settings-modal .btn { width: 100%; margin-top: 28px; }
   .vol-row {
     display: flex; justify-content: space-between; align-items: baseline;
     margin-bottom: 14px; cursor: pointer;
@@ -827,9 +826,116 @@
     justify-content: center;
   }
   #gl-exit-confirm .modal { transform: none; }
+
+  /* ── GAMEPAD: html.pad = the pad is the device in use; html.pad-ctl = How to Play shows the controller list ── */
+  .pad-only, .ctl-pad { display: none; }
+  html.pad .pad-only { display: inline; }
+  html.pad .kb-only { display: none; }
+  html.pad-ctl .ctl-pad { display: block; }
+  html.pad-ctl div.ctl-pad.how-step-icon { display: flex; }
+  html.pad-ctl .ctl-kb { display: none; }
+  html.pad .pad-focus { outline: 3px solid var(--accent); outline-offset: 3px; box-shadow: 0 0 18px var(--accent-glow); }
+  .ctl-toggle { display: none; gap: 10px; justify-content: center; margin-top: 18px; }
+  .ctl-toggle.show { display: flex; }
+  .ctl-toggle .btn { padding: 10px 18px; font-size: 15px; margin-top: 0; }
+  .ctl-toggle .btn.on { background: var(--accent); color: #3a2a10; border-color: var(--accent); }
+
+  /* ── UI SCALE: the whole game + modals fit the window (shrink at 720p, grow on big screens) ── */
+  #app, .modal { zoom: var(--ui, 1); }
+  #menu .high-score-display { margin-top: 40px; }
+  #settings-modal { z-index: 60; }   /* above the pause menu it can be opened from */
+  #howto-modal { z-index: 70; }      /* opened from settings */
+  .pause-actions { display: flex; flex-direction: column; gap: 12px; margin-top: 8px; }
+  .pause-actions .btn { width: 100%; padding: 16px 24px; }
+  #pause-modal .modal-title { text-align: center; }
+  .pause-sub { text-align: center; color: var(--text-dim); font-size: 15px; margin: -4px 0 18px; }
 </style>
+<script>
+(function () {
+  // Design footprint of the game screen ≈ 520 × 700. Fit it with a margin, but grow no faster than
+  // 1.3 × the 1080p ratio so the board doesn't swallow a huge monitor.
+  function setUiScale() {
+    var big = Math.max(1, Math.min(innerWidth / 1920, innerHeight / 1080)) * 1.3;
+    var u = Math.max(0.5, Math.min((innerHeight - 40) / 700, (innerWidth - 40) / 520, big));
+    window.UI_SCALE = u;
+    document.documentElement.style.setProperty('--ui', u);
+  }
+  setUiScale();
+  addEventListener('resize', setUiScale);
+})();
+</script>
 </head>
 <body>
+<!-- SPLASH (generated: _dev/splash) -->
+<style>
+#splash { --s: clamp(7px, min(1vw, 1.7778vh), 40px); position: fixed; inset: 0; z-index: 2147483000; overflow: hidden; cursor: none; display: grid; place-items: center; transform: none; font: 400 var(--s)/1 system-ui, sans-serif; background: radial-gradient(circle at 50% 50%, #7a6130, #3a2d17 80%); }
+#splash * { box-sizing: border-box; margin: 0; padding: 0; }
+#splash .sp-box { position: relative; font-size: calc(var(--s) * 1.5); }
+#splash .sp-box * { position: absolute; display: block; max-width: none; max-height: none; min-width: 0; overflow: visible; }
+#splash .sp-by { position: absolute; left: 0; right: 0; top: 66%; text-align: center; white-space: nowrap; font: 600 max(16px, calc(var(--s) * 1.35))/1.2 system-ui, sans-serif; }
+#splash.go { animation: sp-out .22s ease-in both; }
+@keyframes sp-out { to { opacity: 0; } }
+@keyframes sp-spin { to { transform: rotate(1turn); } }
+@keyframes sp-bob { 0%, 100% { transform: translateY(.3em); } 50% { transform: translateY(-.3em); } }
+@keyframes sp-blink { 50% { opacity: .15; } }
+#splash .sp-ta{animation:spk-ta 1.3s ease-in infinite}#splash .sp-tb{animation:spk-tb 1.3s ease-in infinite}#splash .sp-tc{animation:spk-tc 1.3s infinite}
+@keyframes spk-ta{0%{transform:none}35%{transform:translateX(3.8em);opacity:1}36%,95%{transform:translateX(3.8em);opacity:0}96%{transform:none;opacity:0}}@keyframes spk-tb{0%{transform:none}35%{transform:translateX(-3.8em);opacity:1}36%,95%{transform:translateX(-3.8em);opacity:0}96%{transform:none;opacity:0}}@keyframes spk-tc{0%,34%{opacity:0;transform:scale(.8)}35%{opacity:1;transform:scale(.8)}46%{transform:scale(1.18)}56%,88%{opacity:1;transform:none}100%{opacity:0;transform:none}}
+</style>
+<div id="splash" data-min="500" data-out="230" role="status" aria-label="Loading"><div class="sp-box" style="width:11em;height:4em"><i class="sp-ta" style="left:0em;top:0.3em;width:3.4em;height:3.4em;background:#eee4da;border-radius:.5em"><b style="inset:0;display:grid;place-items:center;font:800 2em/1 system-ui,sans-serif;color:#776e65">2</b></i><i class="sp-tb" style="left:7.6em;top:0.3em;width:3.4em;height:3.4em;background:#eee4da;border-radius:.5em"><b style="inset:0;display:grid;place-items:center;font:800 2em/1 system-ui,sans-serif;color:#776e65">2</b></i><i class="sp-tc" style="left:3.8em;top:0.3em;width:3.4em;height:3.4em;background:#f59e0b;border-radius:.5em"><b style="inset:0;display:grid;place-items:center;font:800 2em/1 system-ui,sans-serif;color:#fff">4</b></i></div></div>
+<script>
+// Loading screen core (same in every game; source: _dev/splash/core.js). The markup above is on screen from the first
+// paint and lifts by itself once the page has loaded and drawn a few frames (data-on="selector": also wait for that element;
+// data-manual: the game calls SPLASH.done()). CSS animations named sp-load* are progress: done() runs them quickly to their
+// end, adds .go (the fade), then removes everything after data-out ms. Any key, click or pad button skips the data-min
+// wait. While it is up no key, click or pad button reaches the game.
+window.SPLASH = (() => {
+  const el = document.getElementById('splash'), RUN = 200, eat = ['keydown', 'keyup', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend', 'wheel'];
+  let t0 = performance.now(), ready = false, skipped = false, going = false, loaded = false, n = 0, held = false, modal = null;
+  // Outside <body> (some games move everything in it into a scaled stage) and in the top layer (nothing draws above it).
+  const raise = () => { if (!el.showPopover) return; el.popover = 'manual'; if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); };
+  el.style.cssText += ';width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;padding:0';
+  document.documentElement.append(el);
+  raise();
+  requestAnimationFrame(() => { t0 = performance.now(); });
+  const pads = navigator.getGamepads ? navigator.getGamepads.bind(navigator) : () => [], pressed = () => [...pads()].some((p) => p && p.buttons.some((b) => b.pressed));
+  navigator.getGamepads = () => (SP.up || (held && (held = pressed())) ? [] : pads());   // a button held through the lift counts once let go
+  const hush = (e) => { e.stopImmediatePropagation(); if (e.type === 'keydown' || e.type === 'pointerdown') SP.skip(); };
+  const end = () => { if (!SP.up) return; held = pressed(); SP.up = false; for (const t of eat) removeEventListener(t, hush, true); el.remove(); };
+  const go = () => {
+    if (going || !ready) return;
+    const wait = skipped ? 0 : t0 + +el.dataset.min - performance.now();
+    if (wait > 0) return void setTimeout(go, wait);
+    going = true;
+    let run = 0;
+    for (const a of el.getAnimations({ subtree: true })) {
+      const left = /^sp-load/.test(a.animationName) ? a.effect.getComputedTiming().endTime - a.currentTime : 0;
+      if (left > RUN) { a.updatePlaybackRate(left / RUN); run = RUN; }
+    }
+    setTimeout(() => {
+      el.classList.add('go');
+      setTimeout(end, +el.dataset.out);
+    }, run);
+  };
+  const SP = { up: true, skip() { skipped = true; go(); }, done() { if (ready) return; ready = true; go(); }, end };
+  for (const t of eat) addEventListener(t, hush, { capture: true, passive: false });
+  if ('manual' in el.dataset) addEventListener('error', () => { if (!ready) end(); });   // a game that failed to start can't call done()
+  addEventListener('load', () => { loaded = true; });
+  addEventListener('DOMContentLoaded', () => setTimeout(() => { loaded = true; }, 2500));   // offline, a web font can hold 'load' back
+  requestAnimationFrame(function tick() {
+    if (!SP.up) return;
+    requestAnimationFrame(tick);
+    const m = document.querySelector('dialog:modal');   // a <dialog> the game opened meanwhile went on top: go back over it
+    if (m && m !== modal) { modal = m; raise(); }
+    if (!skipped && pressed()) SP.skip();
+    if ('manual' in el.dataset || !loaded) return;
+    if (el.dataset.on && performance.now() - t0 < 15000 && !document.querySelector(el.dataset.on)) return;
+    if (++n > 4) SP.done();
+  });
+  return SP;
+})();
+</script>
+<script>for (let i = 0; i < 4; i++) document.write('<scr' + 'ipt src="data:text/javascript,' + i + '"></scr' + 'ipt>');</script>
+<!-- /SPLASH -->
 
 <canvas id="bg-canvas"></canvas>
 <canvas class="particle-canvas" id="particles"></canvas>
@@ -838,7 +944,6 @@
 <div class="modal-backdrop" id="win-modal">
   <div class="modal win-modal">
     <div class="modal-title">You reached 2048!</div>
-    <div class="win-subtitle">You absolute legend</div>
     <div class="win-score-row">
       <div class="win-score-box">
         <div class="label">Score</div>
@@ -866,10 +971,11 @@
     <div class="modal-title">How to Play</div>
     <div class="how-steps">
       <div class="how-step">
-        <div class="how-step-icon">⌨️</div>
+        <div class="how-step-icon ctl-kb">⌨️</div><div class="how-step-icon ctl-pad">🎮</div>
         <div class="how-step-text">
           <strong>Move the tiles</strong>
-          <span>Arrow Keys or WASD on desktop. Swipe on mobile.</span>
+          <span class="ctl-kb">Arrow Keys or WASD on desktop. Swipe on mobile.</span>
+          <span class="ctl-pad">D-pad or left stick. ☰ pauses, A picks, B backs out.</span>
         </div>
       </div>
       <div class="how-step">
@@ -889,6 +995,10 @@
     </div>
     <div class="modal-divider"></div>
     <div class="modal-footer">A new tile (2 or 4) appears after every move.</div>
+    <div class="ctl-toggle" id="ctl-toggle">
+      <button class="btn btn-secondary" data-ctl="kb">Keyboard &amp; mouse</button>
+      <button class="btn btn-secondary" data-ctl="pad">Controller</button>
+    </div>
   </div>
 </div>
 
@@ -927,6 +1037,7 @@
     </label>
     <input type="range" id="vol-slider" class="vol-slider" min="0" max="100" step="1" value="100"
            oninput="setMasterVolume(this.value)" onchange="playTone(392,'sine',0.18,0.18)">
+    <button class="btn btn-secondary" onclick="openModal('howto-modal')">How to Play</button>
   </div>
 </div>
 
@@ -945,11 +1056,24 @@
   </div>
 </div>
 
+<!-- PAUSE MODAL (Esc / P in a game) -->
+<div class="modal-backdrop" id="pause-modal">
+  <div class="modal">
+    <div class="modal-title">Paused</div>
+    <div class="pause-sub"><span class="kb-only">Esc to resume</span><span class="pad-only">☰ to resume</span></div>
+    <div class="pause-actions">
+      <button class="btn btn-primary" onclick="closeModal('pause-modal')">Resume</button>
+      <button class="btn btn-secondary" onclick="openSettings()">⚙ Settings</button>
+      <button class="btn btn-secondary" onclick="closeModal('pause-modal'); promptNewGame()">New Game</button>
+      <button class="btn btn-secondary" onclick="closeModal('pause-modal'); promptMenu()">Main Menu</button>
+    </div>
+  </div>
+</div>
+
 <div id="app">
   <!-- MENU -->
   <div class="screen active" id="menu">
     <div class="logo">2048</div>
-    <div class="tagline">Double or nothing. Every move.</div>
     <div id="gl-player-chip" style="display:none"><span id="gl-player-chip-emblem"></span><span id="gl-player-chip-name"></span></div>
     <div class="high-score-display">
       <div class="label">All-Time High Score</div>
@@ -963,10 +1087,7 @@
     </div>
     <button class="btn btn-primary" id="play-btn" onclick="handlePlayBtn()">Play</button>
     <button class="btn btn-secondary" onclick="lbShow()">🏅 Leaderboard</button>
-    <div class="menu-pair">
-      <button class="btn btn-secondary" onclick="openModal('howto-modal')">How to Play</button>
-      <button class="btn btn-secondary" onclick="openSettings()">⚙ Settings</button>
-    </div>
+    <button class="btn btn-secondary" onclick="openSettings()">⚙ Settings</button>
     <button class="btn btn-danger" id="gl-exit-btn">Exit Game</button>
   </div>
 
@@ -1000,12 +1121,9 @@
     </div>
 
     <div class="controls">
-      <button class="ctrl-btn" onclick="openModal('howto-modal')">? How to Play</button>
       <button class="ctrl-btn" onclick="openSettings()">⚙ Settings</button>
       <button class="ctrl-btn" onclick="promptMenu()">Menu</button>
     </div>
-
-    <div class="how-to-hint">Arrow keys or WASD · Swipe on mobile</div>
   </div>
 </div>
 
@@ -1013,11 +1131,11 @@
 // ══════════════════════════════════════════════════════════════
 //  MODAL HELPERS
 // ══════════════════════════════════════════════════════════════
-function openModal(id)  { document.getElementById(id).classList.add('visible'); }
+function openModal(id)  { if (id === 'howto-modal') ctlRender(true); document.getElementById(id).classList.add('visible'); }
 function closeModal(id) { document.getElementById(id).classList.remove('visible'); }
 
 document.querySelectorAll('.modal-backdrop').forEach(b => {
-  b.addEventListener('click', e => { if (e.target === b) b.classList.remove('visible'); });
+  b.addEventListener('click', e => { if (e.target === b) { if (b.id === 'win-modal') keepGoing = true; b.classList.remove('visible'); } });
 });
 
 // ── Generic confirmation modal ──────────────────────────────
@@ -2012,9 +2130,27 @@ const keyMap = {
 };
 
 document.addEventListener('keydown', e => {
-  // Close modals on Escape
-  if (e.key === 'Escape') {
-    document.querySelectorAll('.modal-backdrop.visible').forEach(m => m.classList.remove('visible'));
+  // Esc closes the top modal; with none open in a game, Esc / P opens the pause menu
+  if (e.key === 'Escape' || e.key === 'p' || e.key === 'P') {
+    if (e.repeat) return;
+    const open = document.querySelectorAll('.modal-backdrop.visible');
+    if (open.length) {
+      if (e.key === 'Escape' || open[open.length - 1].id === 'pause-modal') {
+        // Esc steps back one layer: How to Play → Settings → pause menu
+        const settings = document.getElementById('settings-modal');
+        if (howtoOpen()) closeModal('howto-modal');
+        else if (settings.classList.contains('visible')) settings.classList.remove('visible');
+        else {
+          // Esc on "You reached 2048!" = Keep Going (closing it bare left the board frozen)
+          if (document.getElementById('win-modal').classList.contains('visible')) keepGoing = true;
+          open.forEach(m => m.classList.remove('visible'));
+        }
+      }
+      return;
+    }
+    const ex = document.getElementById('gl-exit-confirm');
+    if (ex && ex.style.display === 'flex') return;
+    if (document.getElementById('game').classList.contains('active') && !gameOver) openModal('pause-modal');
     return;
   }
   const dir = keyMap[e.key];
@@ -2041,6 +2177,170 @@ document.addEventListener('touchend', e => {
   else           doMove(dy > 0 ? 'down'  : 'up');
   touchStart = null;
 }, { passive: true });
+
+// ══════════════════════════════════════════════════════════════
+//  GAMEPAD (standard mapping)
+//  Board: D-pad / left stick = one slide per press (no repeat), ☰ Menu pauses.
+//  Menus: D-pad / stick move a highlight (with repeat), A picks, B / ☰ = Esc.
+//  Anything held when the screen changes (buttons AND directions) is ignored
+//  until it's let go, so a stick held into the win popup or the pause menu can't
+//  move its highlight, and the A that picks Resume can't land on the board.
+// ══════════════════════════════════════════════════════════════
+const PB = { A: 0, B: 1, MENU: 9, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
+const STICK_ON = 0.5, STICK_OFF = 0.35;   // a stick "press" starts past 0.5, ends under 0.35
+const pad = { idx: -1, surface: undefined, held: [], stale: new Set(), dir: null, dirCalm: true, repeatAt: 0, focus: null };
+const PAD_DIR = { ArrowUp: 'up', ArrowDown: 'down', ArrowLeft: 'left', ArrowRight: 'right' };
+const DIR_VEC = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
+function padConnected() { return [...(navigator.getGamepads ? navigator.getGamepads() : [])].some(p => p && p.connected); }
+function padActive() { return document.documentElement.classList.contains('pad'); }
+function padKey(key) { document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); }
+
+// How to Play doubles as the controls page: with a pad it opens on the controller
+// list and shows the Keyboard & mouse | Controller toggle at the bottom.
+let ctlView = 'kb';
+function ctlRender(reset) {
+  const has = padConnected();
+  if (reset || !has) ctlView = has ? 'pad' : 'kb';
+  document.documentElement.classList.toggle('pad-ctl', ctlView === 'pad');
+  const t = document.getElementById('ctl-toggle');
+  t.classList.toggle('show', has);
+  t.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.ctl === ctlView));
+}
+document.querySelectorAll('#ctl-toggle button').forEach(b => b.addEventListener('click', () => { ctlView = b.dataset.ctl; ctlRender(false); }));
+const howtoOpen = () => document.getElementById('howto-modal').classList.contains('visible');
+addEventListener('gamepadconnected', () => { if (howtoOpen()) ctlRender(true); });
+addEventListener('gamepaddisconnected', () => { if (howtoOpen()) ctlRender(true); });
+
+// topmost thing on screen; null = the board is live
+function padLayer() {
+  const $ = id => document.getElementById(id);
+  const gx = $('gl-exit-confirm');
+  if (gx && gx.style.display === 'flex') return gx;
+  if (howtoOpen()) return $('howto-modal');   // sits above settings
+  if ($('settings-modal').classList.contains('visible')) return $('settings-modal');   // sits above the pause menu
+  const open = document.querySelectorAll('.modal-backdrop.visible');
+  if (open.length) return open[open.length - 1];
+  if ($('menu').classList.contains('active')) return $('menu');
+  if ($('grid-overlay').classList.contains('visible')) return $('grid-overlay');
+  return null;
+}
+function padEls(layer) {
+  return [...layer.querySelectorAll('button, input[type=range]')]
+    .filter(el => !el.disabled && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
+}
+function padSetFocus(el) {
+  if (pad.focus) pad.focus.classList.remove('pad-focus');
+  pad.focus = el;
+  if (!el) return;
+  el.classList.add('pad-focus');
+  if (el.focus) el.focus({ preventScroll: true });
+}
+function padDefaultFocus(layer) {
+  const els = padEls(layer);
+  return els.find(el => el.classList.contains('btn-keep-going')) || els.find(el => el.classList.contains('btn-primary'))
+      || els.find(el => el.classList.contains('on')) || els.find(el => el.type === 'range') || els[0] || null;
+}
+function padMove(layer, dx, dy) {
+  const els = padEls(layer);
+  if (!els.includes(pad.focus)) { padSetFocus(padDefaultFocus(layer)); return; }
+  const cur = pad.focus;
+  if (cur.type === 'range' && dx) {          // slider: left/right change the value
+    cur.value = Math.max(+cur.min, Math.min(+cur.max, +cur.value + dx * 5));
+    cur.dispatchEvent(new Event('input', { bubbles: true }));
+    cur.dispatchEvent(new Event('change', { bubbles: true }));
+    return;
+  }
+  const r = cur.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  let best = null, bestScore = Infinity;
+  for (const el of els) {
+    if (el === cur) continue;
+    const q = el.getBoundingClientRect();
+    const ex = q.left + q.width / 2 - cx, ey = q.top + q.height / 2 - cy;
+    if (ex * dx + ey * dy <= 4) continue;
+    const gap = Math.max(0, dx > 0 ? q.left - r.right : dx < 0 ? r.left - q.right : dy > 0 ? q.top - r.bottom : r.top - q.bottom);
+    const s = gap * 2 + Math.abs(dx ? ey : ex) * 0.5;   // nearest row/column first, then the most in line
+    if (s < bestScore) { bestScore = s; best = el; }
+  }
+  if (best) padSetFocus(best);
+}
+// D-pad first, else the left stick's dominant axis (with hysteresis so a diagonal doesn't flicker)
+function padDirOf(p) {
+  const b = i => p.buttons[i] && p.buttons[i].pressed;
+  if (b(PB.UP)) return 'ArrowUp';     if (b(PB.DOWN))  return 'ArrowDown';
+  if (b(PB.LEFT)) return 'ArrowLeft'; if (b(PB.RIGHT)) return 'ArrowRight';
+  const x = p.axes[0] || 0, y = p.axes[1] || 0, m = Math.hypot(x, y);
+  const along = { ArrowLeft: -x, ArrowRight: x, ArrowUp: -y, ArrowDown: y };
+  if (pad.dir && along[pad.dir] > STICK_OFF && along[pad.dir] + 0.15 > Math.max(Math.abs(x), Math.abs(y))) return pad.dir;
+  if (m < STICK_ON) return null;
+  return Math.abs(x) > Math.abs(y) ? (x > 0 ? 'ArrowRight' : 'ArrowLeft') : (y > 0 ? 'ArrowDown' : 'ArrowUp');
+}
+function padPoll() {
+  requestAnimationFrame(padPoll);
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  for (const p of pads) {                     // the most recently used pad wins
+    if (!p || !p.connected || p.mapping !== 'standard') continue;
+    if (p.buttons.some(b => b.pressed) || Math.hypot(p.axes[0] || 0, p.axes[1] || 0) > STICK_ON) pad.idx = p.index;
+  }
+  const p = pad.idx >= 0 ? pads[pad.idx] : null;
+  const live = p && p.connected;
+  const layer = padLayer();
+  let dir = live ? padDirOf(p) : null;
+  if (layer !== pad.surface) {               // screen changed: anything still held is stale
+    pad.surface = layer;
+    if (live) p.buttons.forEach((b, i) => { if (b.pressed) pad.stale.add(i); });
+    pad.dirCalm = !dir;
+    padSetFocus(layer && padActive() ? padDefaultFocus(layer) : null);
+    if (!layer && padActive() && document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  }
+  if (!live) return;
+  const now = performance.now();
+  const edge = i => {
+    const down = !!(p.buttons[i] && p.buttons[i].pressed), was = pad.held[i];
+    pad.held[i] = down;
+    if (!down) { pad.stale.delete(i); return false; }
+    return !was && !pad.stale.has(i);
+  };
+  const pressed = {};
+  for (const i of [PB.A, PB.B, PB.MENU]) pressed[i] = edge(i);
+  if (!dir) pad.dirCalm = true;
+  if (!pad.dirCalm) dir = null;               // held from the last screen: wait for centre
+  const newDir = dir && dir !== pad.dir;
+  pad.dir = dir;
+
+  let wake = false;                           // first pad press in a menu only shows the highlight
+  if (Object.values(pressed).some(Boolean) || newDir) {
+    if (!padActive()) { document.documentElement.classList.add('pad'); wake = true; }
+  }
+  if (wake && layer) { padSetFocus(padDefaultFocus(layer)); pad.repeatAt = now + 380; return; }
+
+  if (!layer) {                               // live board
+    if (newDir) doMove(PAD_DIR[dir]);         // one slide per press
+    if (pressed[PB.MENU]) padKey('Escape');
+    return;
+  }
+  if (dir) {
+    const [dx, dy] = DIR_VEC[dir];
+    if (newDir) { padMove(layer, dx, dy); pad.repeatAt = now + 380; }
+    else if (now >= pad.repeatAt) { padMove(layer, dx, dy); pad.repeatAt = now + 130; }
+  }
+  if (pressed[PB.A]) {
+    const els = padEls(layer);
+    if (els.includes(pad.focus) && pad.focus.type !== 'range') pad.focus.click();
+    else if (!els.includes(pad.focus)) padSetFocus(padDefaultFocus(layer));
+  }
+  if (pressed[PB.B] || pressed[PB.MENU]) padKey('Escape');
+}
+requestAnimationFrame(padPoll);
+// mouse / real keys take the device back: drop the pad highlight + prompts
+let padMouseAt = null;
+addEventListener('mousemove', e => {
+  // Chromium re-sends a still mouse (same spot, no movement) when the layout changes: not the mouse coming back
+  const at = e.clientX + ',' + e.clientY, moved = padMouseAt !== null && at !== padMouseAt;
+  padMouseAt = at;
+  if (!moved && !e.movementX && !e.movementY) return;
+  if (padActive()) { document.documentElement.classList.remove('pad'); padSetFocus(null); }
+});
+addEventListener('keydown', e => { if (e.isTrusted && padActive()) { document.documentElement.classList.remove('pad'); padSetFocus(null); } }, true);
 
 // Init
 refreshMenuButtons();

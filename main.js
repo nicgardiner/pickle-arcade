@@ -7,6 +7,7 @@ const { spawn, execFile } = require('child_process');
 const { pathToFileURL } = require('url');
 const { autoUpdater } = require('electron-updater');
 const { createPlayerDataStore } = require('./playerdata-store');
+const { createCoverThumbs } = require('./cover-thumbs');
 
 // ── GPU / rendering ────────────────────────────────
 // Some machines (older laptops, integrated Intel GPUs, stale drivers) get put
@@ -341,8 +342,21 @@ try {
   }
 } catch {}
 
+// Black Knight was a ~90 MB download until 2.0 shipped it inside the app as black_knight.html,
+// so the old copy is dead weight. Only the download itself goes: a small file, or a game the
+// player imported under the same name, stays (an unreadable user-games.json also means keep).
+try {
+  const old = path.join(USER_GAMES_DIR, 'black_knight_16.html');
+  if (fs.existsSync(old) && fs.statSync(old).size > 80e6) {
+    const imported = fs.existsSync(USER_GAMES_JSON) ? JSON.parse(fs.readFileSync(USER_GAMES_JSON, 'utf8')) : [];
+    if (!imported.some(g => String(g.fileName).toLowerCase() === 'black_knight_16.html')) fs.rmSync(old);
+  }
+} catch (e) { console.warn('[cleanup] old Black Knight download:', e.message); }
+
 let launcherWin = null;
 const gameWindows = new Map(); // gameId -> BrowserWindow
+const coverThumbs = createCoverThumbs(path.join(USERDATA_DIR, 'cover-thumbs'));
+let cardThumbW = 0; // width the grid asks for (first covers:// request with w=)
 const lsCache = {}; // mirrors localStorage keys synced from game windows
 
 // ── Window identity (security) ─────────────────────────────────
@@ -512,10 +526,13 @@ app.on('will-quit', () => {
 });
 
 // ── Single-instance lock ───────────────────────────────────────
-const gotLock = app.requestSingleInstanceLock();
+// A shortcut in _dev/<project>/_open/ starts us with --dev-open=<file>; when the launcher is
+// already up it is handed over through the lock and opens there (see openDevTarget).
+const DEV_OPEN = app.isPackaged ? '' : (process.argv.find(a => a.startsWith('--dev-open=')) || '').slice(11);
+const gotLock = app.requestSingleInstanceLock({ devOpen: DEV_OPEN });
 if (!gotLock) {
   // A second instance was launched — show a notice then quit immediately
-  app.whenReady().then(() => {
+  if (!DEV_OPEN) app.whenReady().then(() => {
     dialog.showMessageBoxSync({
       type: 'info',
       title: 'Pickle Arcade Already Running',
@@ -533,7 +550,8 @@ if (!gotLock) {
 }
 
 // If a second instance tries to launch, focus the existing window
-app.on('second-instance', () => {
+app.on('second-instance', (_e, _argv, _cwd, data) => {
+  if (data && data.devOpen) { openDevTarget(data.devOpen); return; }
   if (launcherWin) {
     if (launcherWin.isMinimized()) launcherWin.restore();
     launcherWin.focus();
@@ -591,6 +609,14 @@ function createLauncher() {
   ipcMain.once('launcher-ready', () => {
     launcherWin.maximize();
     launcherWin.show();
+    if (DEV_OPEN) openDevTarget(DEV_OPEN);
+    // Once things settle, draw the covers nobody has asked for yet, so the next
+    // style switch finds them ready. Waits while any game is running.
+    setTimeout(() => {
+      if (!cardThumbW) return;
+      coverThumbs.prewarm([USER_COVERS_DIR], cardThumbW, () => gameWindows.size > 0 || devWindows.size > 0)
+        .catch(e => console.warn('[cover-thumbs] prewarm:', e.message));
+    }, 5000);
     setTimeout(() => {
       if (!splashWin.isDestroyed()) splashWin.close();
     }, 500);
@@ -641,7 +667,10 @@ app.whenReady().then(() => {
   protocol.handle('covers', async (request) => {
     // Without standard: true, url is opaque: 'covers://void_assault_v2.svg'
     // Strip scheme and any query string to get the bare filename.
-    const raw = decodeURIComponent(request.url.replace(/^covers:\/\/\/?/, '').split('?')[0]);
+    const [urlPath, query] = request.url.replace(/^covers:\/\/\/?/, '').split('?');
+    const raw = decodeURIComponent(urlPath);
+    // `w=<px>` asks for a ready-made bitmap at least that wide instead of the SVG.
+    const w = Number(new URLSearchParams(query || '').get('w')) || 0;
     // Harden against path traversal: path.basename() strips any directory or
     // "../" components, so covers://../../<file> cannot escape the covers dirs.
     // Covers are only ever .svg / .png, so reject anything else.
@@ -658,6 +687,11 @@ app.whenReady().then(() => {
         // used to serialize through readFileSync on the main-process event loop,
         // so covers popped in one at a time. readFile lets them overlap.
         const data     = await fs.promises.readFile(filePath);
+        if (w && filePath.endsWith('.svg')) {
+          if (!cardThumbW) cardThumbW = w;
+          const webp = await coverThumbs.get(data, w);
+          if (webp) return new Response(webp, { headers: { 'Content-Type': 'image/webp' } });
+        }
         const mimeType = filePath.endsWith('.svg') ? 'image/svg+xml' : 'image/png';
         // Let Chromium cache the decoded cover so re-renders / scrolling don't
         // trigger fresh fetches + synchronous disk reads. Cache busting is handled
@@ -953,11 +987,16 @@ ipcMain.handle('open-game',(_, gameId, fileName, preferredWidth, preferredHeight
   // Online games keep simulating while minimised (a throttled host stalls everyone),
   // so they opt out of background throttling. visibilitychange still fires.
   const online = onlineGameIds().has(gameId);
+  // The window wears its loading screen's edge colour, so nothing else can show before the first paint.
+  const splashBg = (((fs.statSync(gamePath).size < 3e7 ? fs.readFileSync(gamePath, 'utf8') : '').match(/#splash \{[^}]*?background:([^;}]*)/) || [])[1] || '').match(/#[0-9a-f]{6}\b/gi);
   const gameWin = new BrowserWindow({
     // Games always launch fullscreen (windowed size below is only the
     // fallback if a window ever leaves fullscreen). Every game ships an
     // in-game "Exit Game" button (window.close()) as the way out.
     fullscreen: true,
+    // No menu strip from the start: hiding it afterwards resized the page mid-load, wiping what it had painted (a flash).
+    autoHideMenuBar: true,
+    show: false,   // shown by `reveal` below, once there is something to see
     width: preferredWidth || 1024,
     height: preferredHeight || 768,
     ...(winConstraints.minWidth  != null && { minWidth:  winConstraints.minWidth }),
@@ -966,7 +1005,7 @@ ipcMain.handle('open-game',(_, gameId, fileName, preferredWidth, preferredHeight
     ...(winConstraints.maxHeight != null && { maxHeight: winConstraints.maxHeight }),
     title: gameId,
     icon: path.join(__dirname, 'assets', 'icon.png'),
-    backgroundColor: '#111',
+    backgroundColor: splashBg ? splashBg.at(-1) : '#111',
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
       contextIsolation: true,
@@ -992,12 +1031,15 @@ ipcMain.handle('open-game',(_, gameId, fileName, preferredWidth, preferredHeight
   // scrollbar, or opening and cancelling a file dialog, "fixes" scrolling).
   // Focusing the native window alone is not enough; the webContents needs it too.
   const claimFocus = () => {
-    if (gameWin.isDestroyed()) return;
+    if (gameWin.isDestroyed() || !gameWin.isVisible()) return;   // focusing a hidden window does nothing useful
     gameWin.focus();
     gameWin.webContents.focus();
   };
   if (gameId === 'classic_arcade') keepLinksInFrame(gameWin.webContents);   // its back-room PC browses real sites
-  gameWin.once('ready-to-show', claimFocus);
+  // First paint (the game's loading screen) or 1.5 s, whichever comes first: never an empty grey window.
+  const reveal = () => { if (!gameWin.isDestroyed() && !gameWin.isVisible()) { gameWin.show(); claimFocus(); } };
+  gameWin.once('ready-to-show', reveal);
+  setTimeout(reveal, 1500);
   gameWin.webContents.once('did-finish-load', claimFocus);
 
   // (Durable backup is restored in preload.js via the synchronous
@@ -1580,481 +1622,8 @@ function registerSaveFolderIpc(prefix, dir, fallbackName, metaOf) {
 registerSaveFolderIpc('ss', SLED_SAVES_DIR, 'sketch',
   (d) => ({ lineCount: (d && Array.isArray(d.lines)) ? d.lines.length : 0 }));
 
-// ── IPC: Dub Club — import limits + finished-clip export ─────────────────────
-// Video for the Scene Studio comes from exactly two places now: a file the
-// player picks themselves, and the YouTube importer further down. An Internet
-// Archive importer used to live here too; it was removed in full — their API
-// had multi-hour outages that left the panel staring at a spinner, and the
-// browsable catalogue was rarely material anyone wanted to dub.
-const DUB_MAX_BYTES = 250 * 1024 * 1024;   // hard cap on one imported video
-const DUB_STALL_TIMEOUT = 25000;           // give up if a download delivers no bytes for this long
-
-// Save a finished dub (webm bytes from MediaRecorder) to Downloads, then reveal
-// it — same contract as the *-export-save handlers above.
-ipcMain.handle('dub-export-clip', async (_, fileNameHint, data) => {
-  try {
-    if (!data) return { ok: false, error: 'no data' };
-    const stem = String(fileNameHint == null ? '' : fileNameHint)
-      .replace(/\.webm$/i, '')
-      .replace(/[\\/:*?"<>|]/g, '')        // illegal Windows filename chars
-      .replace(/[\x00-\x1f]/g, '')          // control chars
-      .replace(/\s+/g, ' ')
-      .replace(/^\.+/, '')                  // no leading dots
-      .trim()
-      .slice(0, 48) || 'dub';
-    const downloads = app.getPath('downloads');
-    let dest = path.join(downloads, stem + '.webm'), i = 2;
-    while (fs.existsSync(dest)) dest = path.join(downloads, stem + ' (' + (i++) + ').webm');
-    fs.writeFileSync(dest, Buffer.from(data));
-    try { fs.chmodSync(dest, 0o666); } catch {}
-    try { shell.showItemInFolder(dest); } catch {}
-    return { ok: true, path: dest };
-  } catch (e) { return { ok: false, error: String((e && e.message) || e) }; }
-});
-
-// ── Dub Club — YouTube import, via yt-dlp ─────────────────────
-// YouTube no longer hands out plain stream URLs. InnerTube returns SABR
-// (`server_abr_streaming_url`) on every client, and the JS libraries that used
-// to paper over this are gone — @distube/ytdl-core has been archived and
-// read-only since Aug 2025. yt-dlp is the only implementation that still
-// speaks the protocol, so this path shells out to it instead of fetching
-// anything itself.
-//
-// Two constraints keep it from sprawling:
-//   * Only PROGRESSIVE (muxed audio+video) formats are ever requested. Those
-//     still carry an ordinary https URL, so there is no DASH merge step and
-//     therefore no ffmpeg dependency. In practice that is format 18 — 640x360
-//     h.264/AAC — small, but plenty for dubbing, and it downloads in seconds
-//     rather than minutes.
-//   * The binary is never bundled. YouTube breaks extractors every few months;
-//     a copy frozen into an installer would rot between app releases. It is
-//     fetched on first use and refreshed in the background instead.
-//
-// App-only by nature: it needs a subprocess, so on the website the game hides
-// this UI entirely and leaves file import as the only way in (the game
-// feature-checks the bridge). See the Dub Club block in preload.js.
-
-const YTDLP_ASSET = process.platform === 'win32' ? 'yt-dlp.exe'
-                  : process.platform === 'darwin' ? 'yt-dlp_macos'
-                  : 'yt-dlp_linux';
-const YTDLP_RELEASES = 'https://api.github.com/repos/yt-dlp/yt-dlp/releases/latest';
-const YTDLP_STALE_MS = 7 * 24 * 60 * 60 * 1000;   // re-check for a newer build weekly
-const YTDLP_MAX_BYTES = 60 * 1024 * 1024;          // sanity ceiling on the binary itself
-
-// Progressive only, best effort first. `18` is the near-universal 360p muxed
-// mp4; the second clause catches anything else muxed and h.264; the last is a
-// desperate "any single file with both tracks". If all three miss, the video
-// is DASH-only and we say so rather than dragging in ffmpeg.
-const DUB_YT_FORMAT = '18/' +
-  'best[protocol^=http][vcodec^=avc1][acodec^=mp4a][ext=mp4]/' +
-  'best[protocol^=http][acodec!=none][vcodec!=none]';
-
-const DUB_YT_MAX_SECONDS = 3 * 60 * 60;
-
-// Which InnerTube client yt-dlp extracts with, pinned deliberately. Left to
-// itself it leads with `android_vr`, whose progressive URLs intermittently
-// answer the media request with HTTP 403 — the probe succeeds (it only
-// resolves a URL) and then the download dies, which is exactly the failure
-// this pinning fixes. Measured over 5 videos x 2 rounds: `android` 10/10,
-// default 8/10 with two 403s on videos that had worked minutes earlier.
-// Order matters — the first client that yields a progressive format wins, and
-// the other two are fallbacks for videos `android` has nothing for. Most other
-// clients (web, ios, tv, mweb, web_embedded) are SABR-only and expose no
-// progressive format at all.
-const DUB_YT_CLIENTS = 'android,android_vr,tv_embedded';
-
-function ytdlpDir()      { return path.join(app.getPath('userData'), 'tools'); }
-function ytdlpExe()      { return path.join(ytdlpDir(), YTDLP_ASSET); }
-function ytdlpMetaFile() { return path.join(ytdlpDir(), 'yt-dlp.json'); }
-
-function ytdlpMeta() {
-  try { return JSON.parse(fs.readFileSync(ytdlpMetaFile(), 'utf8')) || {}; } catch { return {}; }
-}
-function ytdlpSaveMeta(m) {
-  try {
-    fs.mkdirSync(ytdlpDir(), { recursive: true });
-    fs.writeFileSync(ytdlpMetaFile(), JSON.stringify(m, null, 2));
-  } catch {}
-}
-
-// GitHub wants a User-Agent and answers quickly or not at all, so this keeps a
-// short leash rather than letting a dead connection hang the setup step.
-async function ytdlpFetch(url) {
-  const ctl = new AbortController();
-  const timer = setTimeout(() => ctl.abort(), 12000);
-  try {
-    const r = await net.fetch(url, {
-      signal: ctl.signal,
-      headers: { 'user-agent': 'PickleArcade', accept: 'application/octet-stream, application/json, text/plain' },
-    });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    return r;
-  } finally { clearTimeout(timer); }
-}
-
-// Downloading an executable unattended is only defensible because every
-// release publishes SHA2-256SUMS next to the binary. No checksum, no install.
-async function ytdlpInstall(tag, notify) {
-  const base = 'https://github.com/yt-dlp/yt-dlp/releases/download/' + encodeURIComponent(tag) + '/';
-
-  const sums = await (await ytdlpFetch(base + 'SHA2-256SUMS')).text();
-  const row = sums.split('\n')
-    .map((l) => l.trim())
-    .find((l) => l.endsWith(' ' + YTDLP_ASSET) || l.endsWith('*' + YTDLP_ASSET));
-  const want = row ? String(row.split(/\s+/)[0] || '').toLowerCase() : '';
-  if (!/^[a-f0-9]{64}$/.test(want)) throw new Error('ytdlp-nochecksum');
-
-  const res = await ytdlpFetch(base + YTDLP_ASSET);
-  const total = Number(res.headers.get('content-length')) || 0;
-  const reader = res.body.getReader();
-  const chunks = [];
-  let got = 0, lastPct = -1;
-  // The header timeout above is already spent by the time bytes start moving,
-  // so the body needs its own stall watchdog or a mid-transfer hang from the
-  // CDN would wedge the import dialog with no way out.
-  for (;;) {
-    let chunk;
-    try {
-      chunk = await Promise.race([
-        reader.read(),
-        new Promise((_, rej) => setTimeout(() => rej(new Error('ytdlp-stalled')), 30000)),
-      ]);
-    } catch (e) {
-      try { await reader.cancel(); } catch {}
-      throw e;
-    }
-    if (chunk.done) break;
-    got += chunk.value.length;
-    if (got > YTDLP_MAX_BYTES) { try { await reader.cancel(); } catch {} throw new Error('ytdlp-toobig'); }
-    chunks.push(Buffer.from(chunk.value));
-    const pct = total ? Math.min(99, Math.round((got / total) * 100)) : 0;
-    if (notify && pct !== lastPct) { lastPct = pct; notify({ stage: 'setup', pct, bytes: got, total }); }
-  }
-  const buf = Buffer.concat(chunks, got);
-  if (crypto.createHash('sha256').update(buf).digest('hex') !== want) throw new Error('ytdlp-badchecksum');
-
-  fs.mkdirSync(ytdlpDir(), { recursive: true });
-  const dest = ytdlpExe();
-  const tmp = dest + '.new';
-  fs.writeFileSync(tmp, buf);
-  try { fs.chmodSync(tmp, 0o755); } catch {}
-  try {
-    fs.rmSync(dest, { force: true });
-    fs.renameSync(tmp, dest);
-  } catch (e) {
-    // Windows refuses to replace a running exe. An older-but-working copy beats
-    // failing the import, so keep it and try again on the next stale check.
-    try { fs.rmSync(tmp, { force: true }); } catch {}
-    if (!fs.existsSync(dest)) throw e;
-    return dest;
-  }
-  ytdlpSaveMeta({ version: tag, checkedAt: Date.now(), installedAt: Date.now() });
-  return dest;
-}
-
-async function ytdlpProvision(notify, force) {
-  const exe = ytdlpExe();
-  const meta = ytdlpMeta();
-  const have = fs.existsSync(exe);
-  if (have && !force && meta.checkedAt && (Date.now() - meta.checkedAt) < YTDLP_STALE_MS) return exe;
-
-  let tag = null;
-  try {
-    const rel = await (await ytdlpFetch(YTDLP_RELEASES)).json();
-    tag = rel && rel.tag_name ? String(rel.tag_name) : null;
-  } catch {
-    // Offline or GitHub having a moment. An installed copy still works fine —
-    // only a first-ever run has nothing to fall back to.
-    if (have) return exe;
-    throw new Error('ytdlp-offline');
-  }
-  if (!tag) { if (have) return exe; throw new Error('ytdlp-offline'); }
-  if (have && meta.version === tag) {
-    ytdlpSaveMeta(Object.assign({}, meta, { checkedAt: Date.now() }));
-    return exe;
-  }
-  if (notify) notify({ stage: 'setup', pct: 0 });
-  try {
-    return await ytdlpInstall(tag, notify);
-  } catch (e) {
-    // A failed refresh must not cost the player a working downloader. Only a
-    // machine with nothing installed yet has to surface the error.
-    if (have) {
-      ytdlpSaveMeta(Object.assign({}, meta, { checkedAt: Date.now() }));
-      return exe;
-    }
-    throw e;
-  }
-}
-
-// One provisioning attempt at a time — two game windows importing at once must
-// not race on the same file.
-let ytdlpPending = null;
-function ytdlpEnsure(notify, force) {
-  if (!ytdlpPending) {
-    ytdlpPending = ytdlpProvision(notify, force).finally(() => { ytdlpPending = null; });
-  }
-  return ytdlpPending;
-}
-
-// Every argument is passed as an array element with no shell, and the only
-// player-supplied values that reach it are an 11-char video id validated by
-// dubYtId and a scrubbed search phrase — so there is nothing to inject into.
-// --ignore-config keeps a stray yt-dlp.conf on the machine from redirecting
-// output or adding post-processors behind our back.
-function ytdlpArgs() {
-  return [
-    '--ignore-config', '--no-playlist', '--no-warnings', '--no-color',
-    '--socket-timeout', '15', '--retries', '3',
-    '--extractor-args', 'youtube:player_client=' + DUB_YT_CLIENTS,
-    '--cache-dir', path.join(ytdlpDir(), 'cache'),
-  ];
-}
-
-function ytdlpSpawn(exe, args, opts) {
-  const o = opts || {};
-  return new Promise((resolve) => {
-    let child;
-    try { child = spawn(exe, args, { windowsHide: true }); }
-    catch (e) { resolve({ code: -1, out: '', err: String((e && e.message) || e) }); return; }
-
-    let out = '', err = '', pending = '', settled = false;
-    // A stall watchdog rather than a deadline: a big slow transfer is fine, a
-    // silent process is not.
-    let timer = null;
-    const arm = () => {
-      if (timer) clearTimeout(timer);
-      timer = setTimeout(() => { try { child.kill(); } catch {} }, o.stallMs || 45000);
-    };
-    const done = (code, extra) => {
-      if (settled) return;
-      settled = true;
-      if (timer) clearTimeout(timer);
-      if (pending && o.onLine) { try { o.onLine(pending); } catch {} }
-      resolve({ code, out, err: extra ? err + ' ' + extra : err });
-    };
-    arm();
-
-    child.stdout.setEncoding('utf8');
-    child.stdout.on('data', (d) => {
-      arm();
-      if (out.length < 262144) out += d;
-      if (o.onLine) {
-        pending += d;
-        const lines = pending.split(/\r?\n/);
-        pending = lines.pop();
-        for (const l of lines) { try { o.onLine(l); } catch {} }
-      }
-    });
-    child.stderr.setEncoding('utf8');
-    child.stderr.on('data', (d) => { arm(); if (err.length < 16384) err += d; });
-    child.on('error', (e) => done(-1, String((e && e.message) || e)));
-    child.on('close', (code) => done(code));
-  });
-}
-
-// Accept every shape a player might paste, then throw the original string away:
-// only the validated id is ever handed to yt-dlp, rebuilt into a canonical URL.
-function dubYtId(input) {
-  const raw = String(input || '').trim();
-  if (!raw) return null;
-  const ok = (s) => (/^[A-Za-z0-9_-]{11}$/.test(s || '') ? s : null);
-  if (!/[:/.]/.test(raw)) return ok(raw);              // bare video id
-  let u;
-  try { u = new URL(/^[a-z]+:\/\//i.test(raw) ? raw : 'https://' + raw); } catch { return null; }
-  if (u.protocol !== 'https:' && u.protocol !== 'http:') return null;
-  const host = u.hostname.toLowerCase().replace(/^(www|m|music)\./, '');
-  if (host === 'youtu.be') return ok(u.pathname.slice(1).split('/')[0]);
-  if (host !== 'youtube.com' && host !== 'youtube-nocookie.com') return null;
-  if (u.pathname === '/watch') return ok(u.searchParams.get('v'));
-  const m = u.pathname.match(/^\/(?:shorts|embed|live|v)\/([^/?#]+)/);
-  return m ? ok(m[1]) : null;
-}
-
-function dubYtUrl(id) { return 'https://www.youtube.com/watch?v=' + id; }
-
-// yt-dlp says why it failed in prose on stderr. Map the cases a player can act
-// on; everything else is a generic failure that a binary refresh might fix.
-function dubYtRunError(r) {
-  const t = String(((r && r.err) || '') + ' ' + ((r && r.out) || ''));
-  if (/Sign in to confirm|not a bot|confirm your age|age.?restricted|inappropriate for some users/i.test(t)) return 'yt-blocked';
-  if (/Private video|members[- ]only|video is unavailable|has been removed|no longer available|account associated .* terminated|Video unavailable/i.test(t)) return 'yt-unavailable';
-  if (/Requested format is not available/i.test(t)) return 'yt-no-progressive';
-  if (/live event will begin|is currently live|premieres in/i.test(t)) return 'yt-live';
-  if (/larger than max-filesize/i.test(t)) return 'too-big';
-  // Must precede the network clause: yt-dlp words this as "unable to download
-  // video data: HTTP Error 403: Forbidden", which would otherwise be reported
-  // to the player as a dead internet connection.
-  if (/HTTP Error 403|\bForbidden\b/i.test(t)) return 'yt-403';
-  if (/Unable to download|Temporary failure|getaddrinfo|timed out|Connection (reset|refused|aborted)|Network is unreachable/i.test(t)) return 'yt-network';
-  return 'yt-failed';
-}
-
-function dubYtSetupError(e) {
-  const m = String((e && e.message) || e || '');
-  if (/ytdlp-(offline|nochecksum|badchecksum|toobig)/.test(m)) return m.match(/ytdlp-\w+/)[0];
-  return 'ytdlp-setup';
-}
-
-// A stale binary is the single most common cause of a mystery failure, so the
-// recoverable errors get exactly one forced-refresh retry before giving up.
-const DUB_YT_RETRYABLE = { 'yt-failed': 1, 'yt-no-progressive': 1, 'yt-blocked': 1 };
-
-async function dubYtRun(notify, build, opts) {
-  let exe;
-  try { exe = await ytdlpEnsure(notify, false); }
-  catch (e) { return { __setup: dubYtSetupError(e) }; }
-
-  let r = await ytdlpSpawn(exe, build(), opts);
-
-  // A 403 on the media URL is transient — the identical command frequently
-  // succeeds on a second attempt — so it gets one cheap retry before any of
-  // the heavier remedies below.
-  if (r.code !== 0 && dubYtRunError(r) === 'yt-403') r = await ytdlpSpawn(exe, build(), opts);
-
-  if (r.code !== 0 && DUB_YT_RETRYABLE[dubYtRunError(r)] && !ytdlpMeta().forcedAt) {
-    try {
-      ytdlpSaveMeta(Object.assign({}, ytdlpMeta(), { forcedAt: Date.now() }));
-      exe = await ytdlpEnsure(notify, true);
-      r = await ytdlpSpawn(exe, build(), opts);
-    } catch {}
-  }
-  if (r.code === 0) { const m = ytdlpMeta(); if (m.forcedAt) { delete m.forcedAt; ytdlpSaveMeta(m); } }
-  return r;
-}
-
-function dubNotifier(event) {
-  return (payload) => {
-    try {
-      if (event.sender && !event.sender.isDestroyed()) event.sender.send('dub-scene-progress', payload);
-    } catch {}
-  };
-}
-
-// Look the video up without downloading it, so a wrong link or a two-hour
-// feature is caught in the confirm step before any bytes move.
-ipcMain.handle('dub-yt-probe', async (event, url) => {
-  const id = dubYtId(url);
-  if (!id) return { ok: false, error: 'not-youtube' };
-
-  const r = await dubYtRun(dubNotifier(event), () => ytdlpArgs().concat([
-    '--simulate', '-f', DUB_YT_FORMAT,
-    '--print', '%(title)j',
-    '--print', '%(duration)j',
-    '--print', '%(filesize,filesize_approx)j',
-    '--print', '%(is_live)j',
-    '--print', '%(uploader)j',
-    dubYtUrl(id),
-  ]), { stallMs: 45000 });
-  if (r.__setup) return { ok: false, error: r.__setup };
-  if (r.code !== 0) return { ok: false, error: dubYtRunError(r) };
-
-  const lines = r.out.split(/\r?\n/).filter((s) => s !== '');
-  const at = (i) => { try { return JSON.parse(lines[i]); } catch { return null; } };
-  const title = at(0), duration = Number(at(1)) || 0, size = Number(at(2)) || 0;
-  if (at(3) === true) return { ok: false, error: 'yt-live' };
-  if (duration > DUB_YT_MAX_SECONDS) return { ok: false, error: 'too-long' };
-  if (size && size > DUB_MAX_BYTES) return { ok: false, error: 'too-big' };
-
-  return {
-    ok: true,
-    id,
-    title: String(title || id).slice(0, 200),
-    lengthSeconds: Math.round(duration),
-    sizeBytes: size,
-    uploader: String(at(4) || '').slice(0, 120),
-    thumbnail: 'https://i.ytimg.com/vi/' + id + '/mqdefault.jpg',
-  };
-});
-
-// Download to a scratch dir, hand the bytes back, delete the scratch dir. The
-// game receives the bytes exactly as it would from a file the player picked,
-// so both import paths land in its library through the same code.
-ipcMain.handle('dub-yt-import', async (event, url) => {
-  const id = dubYtId(url);
-  if (!id) return { ok: false, error: 'not-youtube' };
-  const notify = dubNotifier(event);
-
-  let dir = null;
-  try {
-    dir = fs.mkdtempSync(path.join(app.getPath('temp'), 'dubclub-'));
-
-    let lastPct = -1;
-    const onLine = (line) => {
-      const m = /^DUBPROG\s+(\d+|NA)\s+(\d+|NA)/.exec(line);
-      if (!m) return;
-      const bytes = m[1] === 'NA' ? 0 : Number(m[1]);
-      const total = m[2] === 'NA' ? 0 : Number(m[2]);
-      const pct = total
-        ? Math.min(99, Math.round((bytes / total) * 100))
-        : Math.min(95, Math.round((bytes / (40 * 1024 * 1024)) * 100));
-      if (pct !== lastPct) { lastPct = pct; notify({ pct, bytes, total }); }
-    };
-
-    // Deliberately no --print here. It implies --simulate (and --quiet), which
-    // turns the whole download into a no-op that still exits 0 — verified. The
-    // title comes from the probe step the game already ran.
-    const r = await dubYtRun(notify, () => ytdlpArgs().concat([
-      '-f', DUB_YT_FORMAT,
-      '--max-filesize', String(DUB_MAX_BYTES),
-      '--no-part', '--no-mtime', '--newline',
-      '--progress-template', 'DUBPROG %(progress.downloaded_bytes)s %(progress.total_bytes,progress.total_bytes_estimate)s',
-      '-o', path.join(dir, 'scene.%(ext)s'),
-      dubYtUrl(id),
-    ]), { stallMs: DUB_STALL_TIMEOUT, onLine });
-
-    if (r.__setup) return { ok: false, error: r.__setup };
-    if (r.code !== 0) return { ok: false, error: dubYtRunError(r) };
-
-    const files = fs.readdirSync(dir).filter((f) => /\.(mp4|m4v|webm|mkv)$/i.test(f));
-    if (!files.length) return { ok: false, error: 'yt-failed' };
-    const file = path.join(dir, files[0]);
-    const size = fs.statSync(file).size;
-    if (size > DUB_MAX_BYTES) return { ok: false, error: 'too-big' };
-
-    const buffer = fs.readFileSync(file);
-    notify({ pct: 100, bytes: buffer.length, total: buffer.length });
-    return { ok: true, buffer, id };
-  } catch (e) {
-    return { ok: false, error: String((e && e.message) || e).slice(0, 200) };
-  } finally {
-    if (dir) { try { fs.rmSync(dir, { recursive: true, force: true }); } catch {} }
-  }
-});
-
-// Search, so players can find something to dub without leaving the game. Flat
-// mode means one cheap listing request and no per-video extraction.
-ipcMain.handle('dub-yt-search', async (event, opts) => {
-  const o = opts || {};
-  const terms = String(o.query || '').replace(/[\x00-\x1f"]/g, ' ').trim().slice(0, 80);
-  if (!terms) return { ok: false, error: 'empty-query' };
-  const rows = Math.min(24, Math.max(1, Number(o.rows) || 12));
-
-  const r = await dubYtRun(dubNotifier(event), () => ytdlpArgs().concat([
-    '--flat-playlist', '--skip-download',
-    '--print', '%(id)j', '--print', '%(title)j', '--print', '%(duration)j', '--print', '%(channel,uploader)j',
-    'ytsearch' + rows + ':' + terms,
-  ]), { stallMs: 45000 });
-  if (r.__setup) return { ok: false, error: r.__setup };
-  if (r.code !== 0) return { ok: false, error: dubYtRunError(r) };
-
-  const lines = r.out.split(/\r?\n/).filter((s) => s !== '');
-  const items = [];
-  for (let i = 0; i + 3 < lines.length; i += 4) {
-    const parse = (s) => { try { return JSON.parse(s); } catch { return null; } };
-    const id = parse(lines[i]);
-    if (!/^[A-Za-z0-9_-]{11}$/.test(String(id || ''))) continue;
-    const secs = Number(parse(lines[i + 2])) || 0;
-    items.push({
-      id,
-      title: String(parse(lines[i + 1]) || id).slice(0, 200),
-      seconds: Math.round(secs),
-      note: String(parse(lines[i + 3]) || '').slice(0, 60),
-      thumb: 'https://i.ytimg.com/vi/' + id + '/mqdefault.jpg',
-    });
-  }
-  return { ok: true, items };
-});
+// ── IPC: Dub Club — video import and saving a finished dub (dub-import.js) ─────
+require('./dub-import.js')({ app, net, shell, ipcMain, channel: 'dub-' });
 
 // ── IPC: Dev Shelf (dev machine only) ─────────────────────────
 // A launcher view over the in-development projects in _dev/. Only exists when
@@ -2141,7 +1710,7 @@ function readDevLog(name) {
 // Build/output/dependency dirs are skipped: their mtimes just mirror source
 // edits (or worse, npm installs), and node_modules alone would make the scan
 // minutes instead of milliseconds.
-const DS_SKIP_DIRS = new Set(['node_modules', 'dist', 'build', 'out', 'coverage', 'tmp']);
+const DS_SKIP_DIRS = new Set(['node_modules', 'dist', 'build', 'out', 'coverage', 'tmp', '_open']);
 const DS_MAX_FILES = 5000;   // per-project cap so one asset dump can't wedge the scan
 const DS_MAX_DEPTH = 6;
 
@@ -2208,6 +1777,53 @@ async function dsHtmlFiles(root) {
   return out;
 }
 
+// ── _dev/<project>/_open/ — the one place to open things from ──
+// Double-clickable .vbs shortcuts: Play.vbs is the game, every other one is a tool (level editor,
+// animation lab…) named by its file name. Each holds a `target = "<path from the library root>"` line,
+// which the shelf reads too, so Explorer and the launcher can't disagree.
+// partners/open-shortcut.mjs writes the same file — keep the two in step.
+const dsOpenDir = (name) => path.join(DEV_DIR, name, '_open');
+const dsShortcutText = (target) => `' Double-click to open. Also listed on the launcher's Dev Shelf.
+target = "${target}"
+Set fso = CreateObject("Scripting.FileSystemObject")
+root = WScript.ScriptFullName
+For i = 1 To 4: root = fso.GetParentFolderName(root): Next
+CreateObject("WScript.Shell").Run """" & root & "\\node_modules\\electron\\dist\\electron.exe"" """ & root & """ ""--dev-open=" & target & """", 1, False
+`.replace(/\n/g, '\r\n');
+
+// → { play, tools: [{ label, rel }] }, paths relative to the project folder.
+async function dsShortcuts(name) {
+  const out = { play: null, tools: [] };
+  let files = [];
+  try { files = (await fsp.readdir(dsOpenDir(name))).filter(f => /\.vbs$/i.test(f)); } catch { return out; }
+  await Promise.all(files.map(async f => {
+    const m = (await fsp.readFile(path.join(dsOpenDir(name), f), 'utf8')).match(/^target = "([^"]+)"/m);
+    const file = m && path.resolve(LIBRARY_DIR, m[1]);
+    const rel = file && path.relative(path.join(DEV_DIR, name), file).replace(/\\/g, '/');
+    if (!rel || !dsResolveFile(name, rel)) { console.warn(`[dev-shelf] ${name}/_open/${f}: target not found`); return; }
+    const label = f.slice(0, -4);
+    if (label.toLowerCase() === 'play') out.play = rel; else out.tools.push({ label, rel });
+  }));
+  out.tools.sort((a, b) => a.label.localeCompare(b.label));
+  return out;
+}
+
+// Which onboarded game a project folder belongs to: devshelf.json "gameId" when the names differ,
+// else a games.json id/title/file name that matches the folder name. Onboarding a game is therefore
+// all it takes to move its card to the Onboarded tab.
+function dsGameMatcher() {
+  const norm = (s) => String(s || '').toLowerCase().replace(/\.html$/, '').replace(/[^a-z0-9]/g, '');
+  const ids = new Set(), byName = new Map();
+  try {
+    const j = JSON.parse(fs.readFileSync(GAMES_JSON, 'utf8'));
+    for (const g of (Array.isArray(j) ? j : j.games)) {
+      ids.add(g.id);
+      for (const k of [g.id, g.title, g.fileName]) if (norm(k)) byName.set(norm(k), g.id);
+    }
+  } catch {}
+  return (name, gameId) => (ids.has(gameId) ? gameId : byName.get(norm(name)) || null);
+}
+
 async function dsProjectInfo(name) {
   const root = path.join(DEV_DIR, name);
   const [{ files, count, bytes, capped }, htmlFiles] = await Promise.all([dsWalkProject(root), dsHtmlFiles(root)]);
@@ -2243,25 +1859,63 @@ async function dsProjectInfo(name) {
       updated: logMtime,
     } : null,
     days,
+    scanned: now,
   };
+}
+
+// Walking all of _dev stats ~60,000 files, so each project's info is kept and only folders that
+// changed since are walked again. One recursive watcher on _dev says which (a single OS handle on
+// Windows). The last result is also saved, so the first open after a launch has cards at once.
+const DS_CACHE_JSON = path.join(app.getPath('userData'), 'devshelf-cache.json');
+const dsCache = new Map();   // folder name → dsProjectInfo() promise; no entry = needs a walk
+let dsWatcher = null;
+
+function dsWatch() {
+  if (dsWatcher) return;
+  dsCache.clear();           // nothing was watching until now
+  try {
+    dsWatcher = fs.watch(DEV_DIR, { recursive: true, persistent: false }, (_, file) => {
+      if (file) dsCache.delete(String(file).split(/[\\/]/)[0]);
+      else dsCache.clear();   // too many changes at once for Windows to list them
+    });
+    dsWatcher.on('error', () => { try { dsWatcher.close(); } catch {} dsWatcher = null; });
+  } catch { dsWatcher = null; }   // no watcher → every scan walks everything
+}
+
+async function dsCachedInfo(name) {
+  // Stored before the walk ends, so a change during it drops the entry and the next scan walks again.
+  if (!dsCache.has(name)) dsCache.set(name, dsProjectInfo(name));
+  const info = await dsCache.get(name);
+  // The sparkline's last column is today: slide it along when days have passed since the walk.
+  const gone = Math.min(14, Math.floor((Date.now() - info.scanned) / 86400000));
+  return gone > 0 ? { ...info, days: [...info.days, ...new Array(gone).fill(0)].slice(-14) } : info;
 }
 
 ipcMain.handle('dev-shelf-available', () => {
   return !app.isPackaged && fs.existsSync(DEV_DIR);
 });
 
-ipcMain.handle('dev-shelf-scan', async () => {
+// saved = true: the last scan's folder info straight from disk (null if there is none), no walking.
+ipcMain.handle('dev-shelf-scan', async (_, saved) => {
   if (app.isPackaged) return null;
-  let dirents;
+  let dirents, old;
+  if (saved) { try { old = JSON.parse(await fsp.readFile(DS_CACHE_JSON, 'utf8')); } catch { return null; } }
+  else dsWatch();
   try { dirents = await fsp.readdir(DEV_DIR, { withFileTypes: true }); } catch { return null; }
-  const meta = readDevShelfMeta();
   dirents = dirents.filter(e => e.isDirectory() && !e.name.startsWith('.') && !DS_SKIP_DIRS.has(e.name.toLowerCase()));
-  const infos = await Promise.all(dirents.map(e => dsProjectInfo(e.name).catch(() => null)));
+  // Shortcuts are read every time: they can point outside the project folder.
+  const infos = saved ? dirents.map(e => old[e.name]) : await Promise.all(dirents.map(async e => {
+    try { const [info, open] = await Promise.all([dsCachedInfo(e.name), dsShortcuts(e.name)]); return { ...info, ...open }; } catch { return null; }
+  }));
+  if (!saved) fsp.writeFile(DS_CACHE_JSON, JSON.stringify(Object.fromEntries(dirents.map((e, i) => [e.name, infos[i]])))).catch(() => {});
+  const meta = readDevShelfMeta();   // after the walk, so a pin or hide clicked during it counts
+  const gameFor = dsGameMatcher();
   const projects = [];
   dirents.forEach((e, i) => {
     const info = infos[i];
     if (!info) return;
     const m = meta[e.name] || {};
+    info.gameId = gameFor(e.name, m.gameId);
     info.emoji  = typeof m.emoji === 'string' ? m.emoji : null;
     // Underscore-prefixed folders (backups, _to_delete…) start hidden; an
     // explicit hidden flag in devshelf.json always wins either way.
@@ -2270,13 +1924,17 @@ ipcMain.handle('dev-shelf-scan', async () => {
     // small. Buried always implies hidden, whatever the file says.
     info.buried = !!m.buried && info.hidden;
     info.pinned = !!m.pinned;
+    // Not a game (covers gallery, mocap…) → Tools tab.
+    info.tool = !!m.tool && !info.gameId;
+    // Someone else's project that isn't in the library yet (partners/ folder id) → Partners tab.
+    info.partner = typeof m.partner === 'string' ? m.partner : null;
     // Rough build complexity, Nic's call — everything starts at medium.
     info.complexity = ['low', 'medium', 'high'].includes(m.complexity) ? m.complexity : 'medium';
-    // Explicit play target; falls back to the newest .html when unset or stale.
-    info.playFile = typeof m.playFile === 'string' && info.htmlFiles.some(f => f.rel === m.playFile)
+    // Play target: _open/Play.vbs, else an old devshelf.json pin, else the newest .html.
+    info.playFile = info.play || (typeof m.playFile === 'string' && info.htmlFiles.some(f => f.rel === m.playFile)
       ? m.playFile
-      : (info.htmlFiles[0] ? info.htmlFiles[0].rel : null);
-    info.playPinned = info.playFile != null && info.playFile === m.playFile;
+      : (info.htmlFiles[0] ? info.htmlFiles[0].rel : null));
+    info.playPinned = info.playFile != null && (info.playFile === info.play || info.playFile === m.playFile);
     // Partner mode's Submit for onboarding dialog: a cover he attached earlier.
     if (PARTNER) {
       try { const f = fs.readdirSync(path.join(DEV_DIR, e.name)).find(n => /^cover-submitted\./i.test(n)); if (f) info.coverSubmitted = `_dev/${e.name}/${f}`; } catch {}
@@ -2304,8 +1962,18 @@ ipcMain.handle('dev-shelf-set-meta', (_, name, patch) => {
     }
     if (typeof patch.pinned === 'boolean') cur.pinned = patch.pinned;
     if (['low', 'medium', 'high'].includes(patch.complexity)) cur.complexity = patch.complexity;
-    if (typeof patch.playFile === 'string') cur.playFile = patch.playFile.slice(0, 300);
-    if (patch.playFile === null) delete cur.playFile;   // back to newest-html
+    if (patch.playFile !== undefined) {
+      const play = path.join(dsOpenDir(safe), 'Play.vbs');
+      const file = patch.playFile && dsResolveFile(safe, patch.playFile);
+      if (patch.playFile && !file) return false;
+      try {
+        if (file) {
+          fs.mkdirSync(dsOpenDir(safe), { recursive: true });
+          fs.writeFileSync(play, dsShortcutText(path.relative(LIBRARY_DIR, file).replace(/\\/g, '/')));
+        } else fs.rmSync(play, { force: true });   // back to newest-html
+      } catch { return false; }
+      delete cur.playFile;
+    }
   }
   meta[safe] = cur;
   try { fs.writeFileSync(DEVSHELF_JSON, JSON.stringify(meta, null, 2)); return true; }
@@ -2334,13 +2002,13 @@ ipcMain.handle('dev-shelf-reveal', (_, name, rel) => {
   return true;
 });
 
-// Resolve "project + optional rel path" to a real file inside _dev/<project>.
+// Resolve "project + rel path" to a real page. A tool can live in another project's folder and an
+// onboarded game's Play can be the library's own file, so anything inside the library root counts.
 function dsResolveFile(name, rel) {
   const safe = path.basename(String(name || ''));
   if (!safe || safe !== name) return null;
-  const root = path.join(DEV_DIR, safe);
-  const target = path.resolve(root, String(rel || ''));
-  if (!target.startsWith(root + path.sep)) return null;   // no traversal
+  const target = path.resolve(DEV_DIR, safe, String(rel || ''));
+  if (!target.startsWith(LIBRARY_DIR + path.sep) || !/\.html?$/i.test(target)) return null;   // no traversal
   try { if (!fs.statSync(target).isFile()) return null; } catch { return null; }
   return target;
 }
@@ -2423,21 +2091,55 @@ function keepLinksInFrame(wc) {
 ipcMain.handle('dev-shelf-play', (_, name, rel) => {
   if (app.isPackaged) return false;
   const file = dsResolveFile(name, rel);
-  if (!file) return false;
+  return file ? openDevWindow(file) : false;
+});
 
-  const key = name + '::' + rel;
+// A double-clicked _open shortcut: `target` is relative to the library root. A library game goes
+// through the launcher's own Play, so it gets GameSDK, stats and achievements as usual.
+function openDevTarget(target) {
+  const file = dsResolveFile('_', path.resolve(LIBRARY_DIR, String(target)));   // absolute, so the project name is moot
+  if (!file) { dialog.showErrorBox('Not found', `${target} isn't there any more.`); return; }
+  if (path.dirname(file) === LIBRARY_DIR && launcherWin) {
+    launcherWin.webContents.executeJavaScript(`launchGame((allGames.find(g => g.fileName === ${JSON.stringify(path.basename(file))}) || {}).id)`).catch(() => {});
+  } else openDevWindow(file);
+}
+
+// The covers gallery is a built snapshot: bring it up to date with games.json + covers/ each time it is opened.
+// `done(rebuilt)` always runs; a failed build just shows the last snapshot.
+function refreshCoversGallery(done) {
+  execFile(process.execPath, [path.join(DEV_DIR, 'covers-gallery', 'build.mjs'), '--if-stale'],
+    { windowsHide: true, timeout: 15000, env: { ...process.env, ELECTRON_RUN_AS_NODE: '1' } },
+    (err, stdout) => { if (err) console.warn('[dev-shelf] covers gallery:', err.message); done(!err && !!stdout); });   // prints only when it rebuilt
+}
+
+function openDevWindow(file) {
+  const key = path.relative(DEV_DIR, file).replace(/\\/g, '/');
+  const isGallery = key === 'covers-gallery/covers-gallery.html';
   const existing = devWindows.get(key);
-  if (existing && !existing.isDestroyed()) { existing.focus(); return true; }
+  if (existing && !existing.isDestroyed()) {
+    existing.focus();
+    if (isGallery) refreshCoversGallery(rebuilt => { if (rebuilt && !existing.isDestroyed()) existing.loadFile(file); });
+    return true;
+  }
 
+  // An in-progress game that needs the main process puts <page>.dev.cjs beside its page: it registers its own
+  // ipc and returns the preload to use. Only pages inside _dev/, so nothing shipped can come through here.
+  const kit = file.replace(/\.html?$/i, '.dev.cjs');
+  let preload;
+  if (!key.startsWith('..') && fs.existsSync(kit)) {
+    try { preload = require(kit)({ app, net, shell, ipcMain }); } catch (err) { console.error(`[dev-shelf] ${key} kit:`, err); }
+  }
   const win = new BrowserWindow({
     width: 1280, height: 800,
-    title: `${name} — ${rel}`,
+    autoHideMenuBar: true,   // see open-game: hiding it later resizes the page mid-load
+    title: key,
     icon: path.join(__dirname, 'assets', 'icon.png'),
     backgroundColor: '#111',
-    webPreferences: { contextIsolation: true, nodeIntegration: false },
+    webPreferences: { contextIsolation: true, nodeIntegration: false, ...(preload && { preload }) },
   });
   win.setMenuBarVisibility(false);
-  win.loadFile(file);
+  if (isGallery) refreshCoversGallery(() => { if (!win.isDestroyed()) win.loadFile(file); });
+  else win.loadFile(file);
   devWindows.set(key, win);
   keepLinksInFrame(win.webContents);   // the arcade hall's PC (see keepLinksInFrame)
 
@@ -2457,7 +2159,7 @@ ipcMain.handle('dev-shelf-play', (_, name, rel) => {
 
   win.on('closed', () => { devWindows.delete(key); clearDevWebData(); });
   return true;
-});
+}
 
 // Full DEVLOG.md for the log editor (null = no log file yet).
 ipcMain.handle('dev-shelf-log-read', (_, name) => {
@@ -2512,12 +2214,24 @@ ipcMain.handle('dev-shelf-notes-write', (_, cards) => {
   catch { return false; }
 });
 
-// ── IPC: Partner portal (partner mode only) ───────────────────
-// The Dev Shelf's Published tab and the request/onboarding dialogs for an
+// ── IPC: Partner portal ───────────────────────────────────────
+// The Dev Shelf's My Games tab and the request/onboarding dialogs for an
 // outside developer (PARTNER, top of this file; contract in partners/README.md).
-// Every handler refuses unless partner mode is on. Commands run through
-// execFile with argument arrays — nothing typed in a form ever reaches a shell.
+// Building and sending refuse unless partner mode is on. Scan, open and dev log
+// also answer Nic's source run, for every partner: his Dev Shelf's Partners tab.
+// Commands run through execFile with argument arrays — nothing typed in a form
+// ever reaches a shell.
 const PARTNERS_DIR = path.join(LIBRARY_DIR, 'partners');
+
+// Nic's source run only: [{ id, name, github: [logins] }] from partners/partners.json.
+function shelfPartners() {
+  if (PARTNER || app.isPackaged) return [];
+  try {
+    const j = JSON.parse(fs.readFileSync(path.join(PARTNERS_DIR, 'partners.json'), 'utf8'));
+    return Object.keys(j).filter(id => /^[a-z0-9_-]+$/.test(id) && fs.existsSync(path.join(PARTNERS_DIR, id)))
+      .map(id => ({ id, name: String(j[id].name || id), github: [].concat(j[id].github || []).map(String) }));
+  } catch { return []; }
+}
 
 // → { code, stdout, stderr, missing }   (missing = the program isn't installed)
 function pRun(cmd, args, opts = {}) {
@@ -2541,17 +2255,22 @@ function runPartnerBuild(id, check) {
 }
 
 // Resolve one of the partner's game folders; { ok:false, error } otherwise.
-function partnerGame(id) {
-  if (!PARTNER) return { ok: false, error: 'Partner mode is off.' };
-  if (PARTNER.error) return { ok: false, error: PARTNER.error };
+function partnerGame(id, pid = PARTNER && PARTNER.id) {
+  if (!pid && !PARTNER) return { ok: false, error: 'Partner mode is off.' };
+  if (PARTNER && PARTNER.error) return { ok: false, error: PARTNER.error };
   const safe = path.basename(String(id || ''));
   if (!safe || safe !== id || safe.startsWith('.')) return { ok: false, error: 'Bad game id.' };
-  const rel = `partners/${PARTNER.id}/${safe}`;
-  const dir = path.join(PARTNERS_DIR, PARTNER.id, safe);
+  const rel = `partners/${pid}/${safe}`;
+  const dir = path.join(PARTNERS_DIR, pid, safe);
   let entry;
   try { entry = JSON.parse(fs.readFileSync(path.join(dir, 'entry.json'), 'utf8')); }
   catch { return { ok: false, error: `${rel}/entry.json is missing or does not parse.` }; }
   return { ok: true, id: safe, dir, rel, entry };
+}
+// The same, but on Nic's run it finds the game in whichever partner's folder has it.
+function shelfPartnerGame(id) {
+  const p = shelfPartners().find(p => partnerGame(id, p.id).ok);
+  return p ? partnerGame(id, p.id) : partnerGame(id);
 }
 const readText = (p, max = 200000) => { try { return fs.readFileSync(p, 'utf8').slice(0, max); } catch { return ''; } };
 
@@ -2592,21 +2311,111 @@ function gameSpans(text) {
 }
 
 ipcMain.handle('partner-scan', async () => {
-  if (!PARTNER) return null;
+  if (!PARTNER) {
+    const partners = shelfPartners();
+    if (!partners.length) return null;
+    // Nic's checkout IS the library, so a draft here is just a folder with no games.json entry.
+    let live = null;
+    try { const j = JSON.parse(fs.readFileSync(GAMES_JSON, 'utf8')); live = new Set((Array.isArray(j) ? j : j.games).map(g => g.id)); } catch {}
+    return { partners, games: (await Promise.all(partners.map(p => partnerGameList(p.id, live)))).flat() };
+  }
   const out = { partner: { id: PARTNER.id, name: PARTNER.name, github: PARTNER.github, upstream: PARTNER.upstream },
                 error: PARTNER.error, upstreamRef: null, games: [] };
   if (PARTNER.error) return out;
-  const pdir = path.join(PARTNERS_DIR, PARTNER.id);
   const up = await partnerUpstreamIds();
   out.upstreamRef = up && up.ref;
-  const st = await pRun('git', ['status', '--porcelain', '-uall', '--', `partners/${PARTNER.id}`]);
+  out.games = await partnerGameList(PARTNER.id, up && up.ids);
+  return out;
+});
+
+// Pull requests (read-only gh calls). Nic's run: the open ones from every partner.
+// Partner mode: where his own newest request for each game stands.
+const PR_FAILED = /^(FAILURE|ERROR|CANCELLED|TIMED_OUT|STARTUP_FAILURE|ACTION_REQUIRED)$/;
+
+// One `gh pr list` entry → its badge. kind: changes / checks / conflict (his to fix), open, merged, closed.
+// replyAt/replyBy = the newest comment or review by someone else; the shelf remembers which he has seen.
+function partnerPrStatus(pr, me, owner) {
+  const login = x => String((x.author || {}).login || '');
+  const others = list => (list || []).filter(x => login(x).toLowerCase() !== me.toLowerCase());
+  const nameOf = l => l.toLowerCase() === owner.toLowerCase() ? 'Nic' : l || 'Someone';
+  const reviews = others(pr.reviews).sort((a, b) => Date.parse(a.submittedAt) - Date.parse(b.submittedAt));
+  const out = { number: pr.number, title: String(pr.title), url: String(pr.url), kind: 'open', text: 'Waiting for Nic', replyAt: 0, replyBy: '',
+    closedAt: Date.parse(pr.closedAt) || 0, game: (/^partner\/(.+)-\d{8}-\d{4}$/.exec(pr.headRefName || '') || [])[1] || null };
+  for (const x of [...others(pr.comments), ...reviews.filter(r => r.state !== 'CHANGES_REQUESTED')]) {
+    const at = Date.parse(x.createdAt || x.submittedAt) || 0;
+    if (at > out.replyAt) { out.replyAt = at; out.replyBy = nameOf(login(x)); }
+  }
+  if (pr.state === 'MERGED') return { ...out, kind: 'merged', text: 'Merged: sync your fork' };
+  if (pr.state === 'CLOSED') return { ...out, kind: 'closed', text: 'Closed without merging' };
+  // Each reviewer's last verdict counts, until he pushes something newer than what they reviewed.
+  const verdict = new Map();
+  for (const r of reviews) if (/^(CHANGES_REQUESTED|APPROVED|DISMISSED)$/.test(r.state)) verdict.set(login(r), r);
+  const asked = [...verdict.values()].find(r => r.state === 'CHANGES_REQUESTED' && !(r.commit && r.commit.oid && r.commit.oid !== pr.headRefOid));
+  if (asked) return { ...out, kind: 'changes', text: nameOf(login(asked)) + ' asked for changes' };
+  // Not his to fix: a run waiting for Nic's approval, and "library" on a new game (it can need Nic's allowlist entry).
+  const failed = (pr.statusCheckRollup || []).filter(c => PR_FAILED.test(c.conclusion || c.state || '') && c.conclusion !== 'ACTION_REQUIRED'
+    && !(c.name === 'library' && /^\[[^\]]*\] Onboard /.test(out.title)));
+  if (failed.length) return { ...out, kind: 'checks', text: 'Check failed: ' + failed.map(c => c.name || c.context || '?').join(', ') };
+  if (pr.mergeable === 'CONFLICTING') return { ...out, kind: 'conflict', text: 'Merge conflict' };
+  return out;
+}
+
+async function myPartnerRequests() {
+  if (PARTNER.error) return { ok: false };
+  const r = await pRun('gh', ['pr', 'list', '--repo', PARTNER.upstream, '--author', PARTNER.github, '--state', 'all', '--limit', '50', '--json',
+    'number,title,url,state,headRefName,headRefOid,closedAt,mergeCommit,mergeable,statusCheckRollup,comments,reviews']);
+  if (r.code) return { ok: false };
+  try {
+    const newest = new Map();
+    for (const pr of JSON.parse(r.stdout).sort((a, b) => b.number - a.number)) {
+      const s = partnerPrStatus(pr, PARTNER.github, PARTNER.upstream.split('/')[0]);
+      const key = s.game || s.title;
+      if (newest.has(key)) continue;
+      // Merged and already in the code he is running → nothing left to do.
+      const oid = s.kind === 'merged' && pr.mergeCommit && pr.mergeCommit.oid;
+      if (oid && !(await pRun('git', ['merge-base', '--is-ancestor', oid, 'HEAD'])).code) s.kind = 'done';
+      newest.set(key, s);
+    }
+    return { ok: true, requests: [...newest.values()] };
+  } catch { return { ok: false }; }
+}
+
+ipcMain.handle('partner-requests', async () => {
+  if (PARTNER) return myPartnerRequests();
+  const partners = shelfPartners();
+  if (!partners.length) return { ok: false };
+  const r = await pRun('gh', ['pr', 'list', '--repo', 'nicgardiner/pickle-arcade', '--state', 'open', '--limit', '100',
+    '--json', 'number,title,url,author,createdAt,statusCheckRollup']);
+  if (r.code) return { ok: false };
+  try {
+    const requests = [];
+    for (const pr of JSON.parse(r.stdout)) {
+      const login = String((pr.author || {}).login || '').toLowerCase();
+      const p = partners.find(p => p.github.some(l => l.toLowerCase() === login));
+      if (!p) continue;
+      const all = pr.statusCheckRollup || [];
+      const failed = all.filter(c => PR_FAILED.test(c.conclusion || c.state || ''));
+      const running = all.some(c => c.status ? c.status !== 'COMPLETED' : /^(PENDING|EXPECTED)$/.test(c.state || ''));
+      requests.push({ partner: p.id, number: pr.number, title: String(pr.title), url: String(pr.url), created: Date.parse(pr.createdAt) || 0,
+        checks: failed.length ? 'failed' : running ? 'running' : all.length ? 'passed' : 'none',
+        failed: failed.map(c => c.name || c.context || '?') });
+    }
+    return { ok: true, requests };
+  } catch { return { ok: false }; }
+});
+
+// Card info for every game folder of one partner. liveIds: ids already in the library (null = unknown).
+async function partnerGameList(pid, liveIds) {
+  const pdir = path.join(PARTNERS_DIR, pid);
+  const out = [];
+  const st = await pRun('git', ['status', '--porcelain', '-uall', '--', `partners/${pid}`]);
   const dirtyLines = st.code ? [] : st.stdout.split('\n');
   let dirents = [];
   try { dirents = fs.readdirSync(pdir, { withFileTypes: true }); } catch {}
-  for (const d of dirents) {
-    if (!d.isDirectory()) continue;
-    const g = partnerGame(d.name);
-    if (!g.ok) continue;
+  await Promise.all(dirents.map(async d => {
+    if (!d.isDirectory()) return;
+    const g = partnerGame(d.name, pid);
+    if (!g.ok) return;
     const has = (f) => fs.existsSync(path.join(g.dir, f));
     const coverFile = ['svg', 'png'].map(x => path.join(g.dir, 'covers', `${g.id}.${x}`)).find(f => fs.existsSync(f));
     let cover = null;
@@ -2619,10 +2428,10 @@ ipcMain.handle('partner-scan', async () => {
       log = { status: l.status, now: l.now.length, next: l.next.length, done: l.done.length,
               nowTop: l.now.slice(0, 2), updated: fs.statSync(path.join(g.dir, 'DEVLOG.md')).mtimeMs };
     } catch {}
-    out.games.push({
-      id: g.id, title: String(g.entry.title || g.id), fileName: g.entry.fileName || '',
+    out.push({
+      id: g.id, partner: pid, title: String(g.entry.title || g.id), fileName: g.entry.fileName || '',
       external: !!g.entry.external,
-      draft: up ? !up.ids.has(g.id) : false,
+      draft: liveIds ? !liveIds.has(g.id) : false,
       cover,
       lastCommit: lc.code ? null : (lc.stdout.trim() || null),
       modified: files.reduce((m, f) => Math.max(m, f.mtime), 0),
@@ -2630,10 +2439,9 @@ ipcMain.handle('partner-scan', async () => {
       hasNotes: has('REQUEST-NOTES.md'), hasPreview: has('ONBOARDING-PREVIEW.md'), hasReadme: has('README.md'),
       log,
     });
-  }
-  out.games.sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }));
-  return out;
-});
+  }));
+  return out.sort((a, b) => a.title.localeCompare(b.title, undefined, { sensitivity: 'base' }));
+}
 
 // Build one game into the root (no npm test — the partner's Claude runs that).
 ipcMain.handle('partner-build', async (_, id) => {
@@ -2648,7 +2456,7 @@ ipcMain.handle('partner-build', async (_, id) => {
 
 // Open the game folder (rel '') or one file inside it (e.g. README.md).
 ipcMain.handle('partner-open', async (_, id, rel) => {
-  const g = partnerGame(id);
+  const g = shelfPartnerGame(id);
   if (!g.ok) return false;
   const target = path.resolve(g.dir, String(rel || ''));
   if (target !== g.dir && !target.startsWith(g.dir + path.sep)) return false;
@@ -2657,13 +2465,13 @@ ipcMain.handle('partner-open', async (_, id, rel) => {
 });
 
 ipcMain.handle('partner-log-read', (_, id) => {
-  const g = partnerGame(id);
+  const g = shelfPartnerGame(id);
   if (!g.ok) return null;
   try { return parseDevLog(fs.readFileSync(path.join(g.dir, 'DEVLOG.md'), 'utf8')); } catch { return null; }
 });
 
 ipcMain.handle('partner-log-write', (_, id, log) => {
-  const g = partnerGame(id);
+  const g = shelfPartnerGame(id);
   if (!g.ok || !log || typeof log !== 'object') return false;
   try { fs.writeFileSync(path.join(g.dir, 'DEVLOG.md'), serializeDevLog(g.id, cleanDevLog(log)), 'utf8'); return true; }
   catch { return false; }

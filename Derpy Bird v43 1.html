@@ -34,6 +34,77 @@
 </style>
 </head>
 <body>
+<!-- SPLASH (generated: _dev/splash) -->
+<style>
+#splash { --s: clamp(7px, min(1vw, 1.7778vh), 40px); position: fixed; inset: 0; z-index: 2147483000; overflow: hidden; cursor: none; display: grid; place-items: center; transform: none; font: 400 var(--s)/1 system-ui, sans-serif; background: radial-gradient(circle at 50% 50%, #c9ecfb, #7cc6ec 80%); }
+#splash * { box-sizing: border-box; margin: 0; padding: 0; }
+#splash .sp-box { position: relative; font-size: calc(var(--s) * 1.5); }
+#splash .sp-box * { position: absolute; display: block; max-width: none; max-height: none; min-width: 0; overflow: visible; }
+#splash .sp-by { position: absolute; left: 0; right: 0; top: 66%; text-align: center; white-space: nowrap; font: 600 max(16px, calc(var(--s) * 1.35))/1.2 system-ui, sans-serif; }
+#splash.go { animation: sp-out .22s ease-in both; }
+@keyframes sp-out { to { opacity: 0; } }
+@keyframes sp-spin { to { transform: rotate(1turn); } }
+@keyframes sp-bob { 0%, 100% { transform: translateY(.3em); } 50% { transform: translateY(-.3em); } }
+@keyframes sp-blink { 50% { opacity: .15; } }
+#splash .sp-bi{animation:sp-bob .7s ease-in-out infinite}#splash .sp-wi{transform-origin:90% 40%;animation:spk-wi .14s ease-in-out infinite alternate}
+@keyframes spk-wi{from{transform:rotate(28deg)}to{transform:rotate(-34deg)}}
+#splash .sp-by { font-family:'Arial Rounded MT Bold','Trebuchet MS',sans-serif;font-weight:700;color:#4a3a08 }
+</style>
+<div id="splash" data-min="1000" data-out="230" role="status" aria-label="Loading"><div class="sp-box" style="width:7em;height:6em"><i class="sp-bi" style="left:0.7em;top:0.8em;width:5.6em;height:4.4em;"><svg  viewBox="0 0 56 44" style="left:0em;top:0em;width:5.6em;height:4.4em;"><g stroke="#5b4308" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><path d="M10 24L1 18L3 29Z" fill="#e8c020" /><ellipse cx="27" cy="24" rx="19" ry="16" fill="#ffdc3c" /><path d="M43 24L55 28L43 33Z" fill="#ff8a2a" /><circle cx="33" cy="14" r="8.5" fill="#fff" /><circle cx="45" cy="16" r="7.5" fill="#fff" /></g><circle cx="35" cy="17" r="3" fill="#1b1b1b" /><circle cx="43" cy="13" r="2.8" fill="#1b1b1b" /></svg><svg class="sp-wi" viewBox="0 0 24 16" style="left:0.7em;top:1.9em;width:2.4em;height:1.6em;"><g stroke="#5b4308" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round"><ellipse cx="12" cy="8" rx="11" ry="6.5" fill="#e8c020" /></g></svg></i></div><p class="sp-by">A game by Moziii</p></div>
+<script>
+// Loading screen core (same in every game; source: _dev/splash/core.js). The markup above is on screen from the first
+// paint and lifts by itself once the page has loaded and drawn a few frames (data-on="selector": also wait for that element;
+// data-manual: the game calls SPLASH.done()). CSS animations named sp-load* are progress: done() runs them quickly to their
+// end, adds .go (the fade), then removes everything after data-out ms. Any key, click or pad button skips the data-min
+// wait. While it is up no key, click or pad button reaches the game.
+window.SPLASH = (() => {
+  const el = document.getElementById('splash'), RUN = 200, eat = ['keydown', 'keyup', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend', 'wheel'];
+  let t0 = performance.now(), ready = false, skipped = false, going = false, loaded = false, n = 0, held = false, modal = null;
+  // Outside <body> (some games move everything in it into a scaled stage) and in the top layer (nothing draws above it).
+  const raise = () => { if (!el.showPopover) return; el.popover = 'manual'; if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); };
+  el.style.cssText += ';width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;padding:0';
+  document.documentElement.append(el);
+  raise();
+  requestAnimationFrame(() => { t0 = performance.now(); });
+  const pads = navigator.getGamepads ? navigator.getGamepads.bind(navigator) : () => [], pressed = () => [...pads()].some((p) => p && p.buttons.some((b) => b.pressed));
+  navigator.getGamepads = () => (SP.up || (held && (held = pressed())) ? [] : pads());   // a button held through the lift counts once let go
+  const hush = (e) => { e.stopImmediatePropagation(); if (e.type === 'keydown' || e.type === 'pointerdown') SP.skip(); };
+  const end = () => { if (!SP.up) return; held = pressed(); SP.up = false; for (const t of eat) removeEventListener(t, hush, true); el.remove(); };
+  const go = () => {
+    if (going || !ready) return;
+    const wait = skipped ? 0 : t0 + +el.dataset.min - performance.now();
+    if (wait > 0) return void setTimeout(go, wait);
+    going = true;
+    let run = 0;
+    for (const a of el.getAnimations({ subtree: true })) {
+      const left = /^sp-load/.test(a.animationName) ? a.effect.getComputedTiming().endTime - a.currentTime : 0;
+      if (left > RUN) { a.updatePlaybackRate(left / RUN); run = RUN; }
+    }
+    setTimeout(() => {
+      el.classList.add('go');
+      setTimeout(end, +el.dataset.out);
+    }, run);
+  };
+  const SP = { up: true, skip() { skipped = true; go(); }, done() { if (ready) return; ready = true; go(); }, end };
+  for (const t of eat) addEventListener(t, hush, { capture: true, passive: false });
+  if ('manual' in el.dataset) addEventListener('error', () => { if (!ready) end(); });   // a game that failed to start can't call done()
+  addEventListener('load', () => { loaded = true; });
+  addEventListener('DOMContentLoaded', () => setTimeout(() => { loaded = true; }, 2500));   // offline, a web font can hold 'load' back
+  requestAnimationFrame(function tick() {
+    if (!SP.up) return;
+    requestAnimationFrame(tick);
+    const m = document.querySelector('dialog:modal');   // a <dialog> the game opened meanwhile went on top: go back over it
+    if (m && m !== modal) { modal = m; raise(); }
+    if (!skipped && pressed()) SP.skip();
+    if ('manual' in el.dataset || !loaded) return;
+    if (el.dataset.on && performance.now() - t0 < 15000 && !document.querySelector(el.dataset.on)) return;
+    if (++n > 4) SP.done();
+  });
+  return SP;
+})();
+</script>
+<script>for (let i = 0; i < 4; i++) document.write('<scr' + 'ipt src="data:text/javascript,' + i + '"></scr' + 'ipt>');</script>
+<!-- /SPLASH -->
 <div id="score-display"><span id="score-line">SCORE: <span id="score">0</span>&nbsp;|&nbsp;BEST: <span id="best">0</span>&nbsp;|&nbsp;coins: <span id="coins">0</span></span></div>
 <canvas id="gameCanvas" width="400" height="600"></canvas>
 <div id="hint">ESC or P to pause</div>
@@ -1616,5 +1687,140 @@ loop();
   else init();
 })();
 </script>
+<!-- PICKLE GAMEPAD START (Pickle Arcade, 2026-12-18) — controller support. Self-contained: if a new drop of this
+     game arrives, paste this whole block back in just before </body>. It drives the game only through its own
+     key handlers (synthetic Space/Escape), pointerDown() for the canvas buttons and the hover `mouse` point.
+     Play: A flap · ☰ pause. Menus: D-pad/stick move the highlight, A pick, B back. -->
+<style>html.pk-pad #gl-exit-confirm .pk-focus{outline:3px solid #00ced1;outline-offset:3px;}</style>
+<script>
+(function(){
+  if(!navigator.getGamepads)return;
+  var NAMES=['A','B','X','Y','LB','RB','LT','RT','View','Menu','L','R','U','D'],DIRS={L:[-1,0],R:[1,0],U:[0,-1],D:[0,1]};
+  var KEY={Space:' ',Escape:'Escape',Enter:'Enter',ArrowLeft:'ArrowLeft',ArrowRight:'ArrowRight',ArrowUp:'ArrowUp',ArrowDown:'ArrowDown',ShiftLeft:'Shift',KeyM:'m',KeyB:'b'};
+  var padIdx=0,mode=null,prev={},stale={},since={},held={},padOn=false,focus=null,domEl=null,G;
+  function setPad(on){if(padOn===on)return;padOn=on;document.documentElement.classList.toggle('pk-pad',on);if(!on){domMark(null);if(G.off)G.off();}}
+  addEventListener('keydown',function(e){if(e.isTrusted)setPad(false);},true);
+  addEventListener('mousedown',function(e){if(e.isTrusted)setPad(false);},true);
+  var mx=null,my=null;   // only a real move counts: Chromium re-sends a still cursor on layout changes
+  addEventListener('mousemove',function(e){if(!e.isTrusted)return;if(mx!==null&&(e.clientX!==mx||e.clientY!==my))setPad(false);mx=e.clientX;my=e.clientY;},true);
+  function kev(t,code){document.body.dispatchEvent(new KeyboardEvent(t,{code:code,key:KEY[code]||code,bubbles:true,cancelable:true}));}
+  function tap(code){kev('keydown',code);kev('keyup',code);}
+  function hold(code,on){if(on&&!held[code]){held[code]=1;kev('keydown',code);}else if(!on&&held[code]){delete held[code];kev('keyup',code);}}
+  function read(){
+    var ps=navigator.getGamepads()||[],p,i,q;
+    for(i=0;i<ps.length;i++){q=ps[i];if(q&&q.connected&&(q.buttons.some(function(b){return b.pressed;})||q.axes.some(function(a){return Math.abs(a)>0.5;}))){padIdx=i;break;}}
+    p=ps[padIdx];
+    if(!p||!p.connected){p=null;for(i=0;i<ps.length;i++)if(ps[i]&&ps[i].connected){p=ps[i];padIdx=i;break;}}
+    if(!p)return null;
+    function b(n){var x=p.buttons[n];return !!x&&(x.pressed||x.value>0.5);}
+    var ax=p.axes[0]||0,ay=p.axes[1]||0;
+    return{A:b(0),B:b(1),X:b(2),Y:b(3),LB:b(4),RB:b(5),LT:b(6),RT:b(7),View:b(8),Menu:b(9),L:b(14)||ax<-0.5,R:b(15)||ax>0.5,U:b(12)||ay<-0.5,D:b(13)||ay>0.5};
+  }
+  function frame(){
+    requestAnimationFrame(frame);
+    var s=read();if(!s)return;
+    var i,n,d,now=performance.now(),p={},r={};
+    for(i=0;i<NAMES.length;i++)if(s[NAMES[i]])setPad(true);
+    var m=G.mode();
+    // A new screen: let go of held keys, and ignore anything still held until it is released.
+    if(m!==mode){mode=m;for(n in held)hold(n,false);focus=null;domMark(null);for(i=0;i<NAMES.length;i++)stale[NAMES[i]]=s[NAMES[i]];}
+    for(i=0;i<NAMES.length;i++){n=NAMES[i];if(!s[n])stale[n]=false;d=s[n]&&!stale[n];
+      p[n]=d&&!prev[n];if(p[n])since[n]=now;
+      r[n]=p[n]||(!!(d&&DIRS[n])&&now-since[n]>=400&&(since[n]=now-290,true));
+      prev[n]=d;s[n]=d;}
+    G.step(m,s,p,r);
+  }
+  function has(list,id){for(var i=0;i<list.length;i++)if(list[i].id===id)return list[i];return null;}
+  function nav(list,dir){
+    var cur=has(list,focus),i,t,best,bs=1e9;if(!cur)return list.length?list[0].id:null;best=cur;
+    var cx=cur.x+cur.w/2,cy=cur.y+cur.h/2;
+    for(i=0;i<list.length;i++){t=list[i];if(t===cur)continue;
+      var dx=t.x+t.w/2-cx,dy=t.y+t.h/2-cy,al=dir[0]?dx*dir[0]:dy*dir[1],ac=dir[0]?Math.abs(dy):Math.abs(dx);
+      if(al>2&&al+ac*2<bs){bs=al+ac*2;best=t;}}
+    return best.id;
+  }
+  function domMark(el){if(domEl)domEl.classList.remove('pk-focus');domEl=el;if(el)el.classList.add('pk-focus');}
+  function domMenu(els,p,r,def){
+    var list=els.filter(function(e){return e&&e.getClientRects().length;}).map(function(e){var b=e.getBoundingClientRect();return{id:e,x:b.left,y:b.top,w:b.width,h:b.height};});
+    if(!has(list,focus))focus=has(list,def)?def:(list[0]?list[0].id:null);
+    for(var k in DIRS)if(r[k])focus=nav(list,DIRS[k]);
+    domMark(padOn?focus:null);
+    if(p.A&&focus)focus.click();
+  }
+  function exitStep(p,r){domMenu([document.getElementById('gl-exit-no'),document.getElementById('gl-exit-yes')],p,r,document.getElementById('gl-exit-no'));if(p.B||p.Menu)tap('Escape');}
+
+  // ── Derpy Bird adapter ──
+  function R(id,q){return q?{id:id,x:q.x,y:q.y,w:q.w,h:q.h}:null;}
+  function targets(m){
+    var L=[],i;function add(t){if(t)L.push(t);}
+    if(m==='waiting'){add(R('closet',MENU_BTN.closet));add(R('shop',MENU_BTN.shop));if(LB.ready)add(R('lb',MENU_BTN.lb));add(R('exit',MENU_BTN.exit));}
+    else if(m==='dead'){add(R('closet',CLOSET_BTN));add(R('shop',SHOP_BTN));if(LB.ready)add(R('lb',LB_BTN));add(R('exit',DEAD_EXIT_BTN));}
+    else if(m==='lb'){add(R('close',LB_CLOSE));add(R('ref',LB_REFRESH));}
+    else if(m==='confirm'){add(R('no',CONFIRM_NO));add(R('yes',CONFIRM_YES));}
+    else if(m==='paused'){var sw=PAUSE.sliderRight-PAUSE.sliderLeft;
+      add({id:'mus',x:PAUSE.sliderLeft,y:PAUSE.musicSlider.y-12,w:sw,h:24});add({id:'sfx',x:PAUSE.sliderLeft,y:PAUSE.sfxSlider.y-12,w:sw,h:24});
+      add(R('res',PAUSE.resumeBtn));add(R('exit',PAUSE.exitBtn));}
+    else if(m==='closet'){   // same geometry as drawCloset / screenClick
+      if(closetTab==='skins')SKIN_ITEMS.filter(function(s){return s.owned;}).forEach(function(s,i){var sx=55+(i%SKIN_COLS)*60,sy=217+Math.floor(i/SKIN_COLS)*60;if(sy+50<=540)add({id:'i'+i,x:sx,y:sy,w:50,h:50});});
+      else SHOP_ITEMS.filter(function(it){return it.category===closetTab&&it.owned;}).slice(0,ITEMS_PER_PAGE).forEach(function(it,i){add({id:'i'+i,x:60+(i%SHOP_COLS)*150,y:217+Math.floor(i/SHOP_COLS)*108,w:130,h:100});});
+      add(R('x',CLOSET_CLOSE));for(i=0;i<3;i++)add(R('t'+i,closetTabRect(i)));}   // X before the tabs: the active tab shows no hover, so it can't hold the first highlight
+    else if(m==='shop'){   // only slots a click would act on (owned or affordable), like the hover
+      if(shopTab==='skins')SKIN_ITEMS.slice(skinPage*SKINS_PER_PAGE,(skinPage+1)*SKINS_PER_PAGE).forEach(function(s,i){if(s.owned||coins>=s.price)add(R('i'+i,skinSwatchRect(i)));});
+      else SHOP_ITEMS.filter(function(it){return it.category===shopTab;}).slice(0,ITEMS_PER_PAGE).forEach(function(it,i){if(it.owned||coins>=it.price)add(R('i'+i,shopSlotRect(i)));});
+      add(R('x',SHOP_CLOSE));for(i=0;i<3;i++)add(R('t'+i,shopTabRect(i)));}
+    return L;
+  }
+  function point(t){if(!padOn)return;mouse.x=t?t.x+t.w/2:-999;mouse.y=t?t.y+t.h/2:-999;}
+  function click(t){pointerDown({x:t.x+t.w/2,y:t.y+t.h/2});}
+  var padDrag=false;
+  function undrag(){if(padDrag){PAUSE.musicSlider.dragging=PAUSE.sfxSlider.dragging=false;padDrag=false;}}
+  function vol(v,d){return Math.max(0,Math.min(1,Math.round((v+d)*20)/20));}
+  G={
+    off:undrag,
+    mode:function(){
+      var xc=document.getElementById('gl-exit-confirm');if(xc&&xc.style.display!=='none')return 'exit';
+      if(state==='shop')return confirmItem?'confirm':'shop';
+      if(state==='waiting'||state==='dead'){if(closetOpen)return 'closet';if(LB.open)return 'lb';}
+      return state;
+    },
+    step:function(m,s,p,r){
+      if(m!=='paused')undrag();
+      if(m==='exit'){exitStep(p,r);return;}
+      if(m==='playing'){point(null);if(p.A)tap('Space');if(p.Menu)tap('Escape');return;}
+      var list=targets(m),t,k;
+      if(m==='paused'){
+        if(!has(list,focus))focus='res';
+        for(k in DIRS)if(r[k]){
+          if((focus==='mus'||focus==='sfx')&&DIRS[k][0]){
+            if(focus==='mus'){musicVolume=vol(musicVolume,DIRS[k][0]*0.05);if(masterGain)masterGain.gain.value=musicVolume;}
+            else sfxVolume=vol(sfxVolume,DIRS[k][0]*0.05);
+          }else focus=nav(list,DIRS[k]);
+        }
+        if(padOn){PAUSE.musicSlider.dragging=focus==='mus';PAUSE.sfxSlider.dragging=focus==='sfx';padDrag=true;}   // the knob's "held" look marks the focused slider
+        t=has(list,focus);var btn=t&&focus!=='mus'&&focus!=='sfx';point(btn?t:null);
+        if(p.A&&btn)click(t);
+        if(p.B||p.Menu)tap('Escape');
+        return;
+      }
+      // Menu / death screen start unfocused so A flaps straight away; a direction brings the highlight up.
+      var bare=(m==='waiting'||m==='dead');
+      if(focus!==null&&!has(list,focus))focus=null;
+      if(focus===null&&!bare&&list.length)focus=list[0].id;
+      for(k in DIRS)if(r[k])focus=nav(list,DIRS[k]);
+      t=has(list,focus);point(t);
+      if(p.A){if(t)click(t);else if(bare)tap('Space');}
+      if(p.B){if(m==='closet')closetOpen=false;else if(m==='lb')LB.open=false;else if(m==='confirm')confirmItem=null;else if(m==='shop')tap('Escape');else focus=null;}
+      if(p.Menu)tap('Escape');
+    }
+  };
+  // Existing key hints read as pad buttons while the pad is the active device.
+  var SW=[[/^Click \/ Space to flap!$/,'Press A to flap!'],[/^Click \/ Space to try again$/,'Press A to try again'],
+          [/^ESC or P to resume$/,'☰ or B to resume'],[/^Click an owned colour to wear it\.$/,'Press A on an owned colour to wear it.']];
+  var c2=canvas.getContext('2d'),ft=c2.fillText;
+  c2.fillText=function(t,x,y,w){if(padOn&&typeof t==='string')for(var i=0;i<SW.length;i++)t=t.replace(SW[i][0],SW[i][1]);return w===undefined?ft.call(this,t,x,y):ft.call(this,t,x,y,w);};
+  requestAnimationFrame(frame);
+})();
+</script>
+<!-- PICKLE GAMEPAD END -->
 </body>
 </html>

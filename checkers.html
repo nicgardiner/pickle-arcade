@@ -18,7 +18,7 @@
     --oxblood:    #9b2c24;
     --plinth-a:   #1c1b1f;
     --plinth-b:   #121116;
-    --board-size: min(62vh, 74vmin, 540px);
+    --board-size: min(66vh, 76vmin, 620px);
     --serif: 'Cormorant Garamond', Georgia, serif;
     --sans:  'Karla', 'Helvetica Neue', Helvetica, sans-serif;
     --mono:  'JetBrains Mono', ui-monospace, Menlo, monospace;
@@ -513,18 +513,119 @@
   }
   .cap-piece.red   { background: radial-gradient(circle at 35% 28%, #c9564b, #9b2c24 60%, #6e1d18); }
   .cap-piece.black { background: radial-gradient(circle at 35% 28%, #4a443c, #26221c 60%, #12100d); }
+
+  /* UI SCALE: the whole page grows with the window above 1080p (--ui set in the head script) */
+  body { zoom: var(--ui, 1); height: calc(100vh / var(--ui, 1)); }
+  .turn-indicator, .status-msg { font-size: 12px; }
+  .player-name { font-size: 0.95rem; }
+  .win-sub, .panel-body { font-size: 15px; }
+
+  /* GAMEPAD: html.pad = the pad is the device in use; html.pad-ctl = Settings shows the controller list */
+  .ctl-list { display: grid; grid-template-columns: auto 1fr; gap: 7px 16px; width: 100%; font-size: 14px; color: var(--muted); }
+  .ctl-list b { font-family: var(--mono); font-size: 11px; letter-spacing: 0.12em; text-transform: uppercase; color: var(--brass); white-space: nowrap; align-self: center; }
+  .pad-only, .ctl-pad { display: none; }
+  html.pad .pad-only { display: inline; }
+  html.pad .kb-only { display: none; }
+  html.pad-ctl .ctl-pad { display: grid; }
+  html.pad-ctl .ctl-kb { display: none; }
+  .ctl-toggle { display: none; }
+  .ctl-toggle.show { display: flex; }
+  .ctl-toggle .btn { flex: 1; padding-left: 8px; padding-right: 8px; }
+  .ctl-toggle .btn.on { background: var(--ink); border-color: var(--ink); color: var(--paper); }
+  html.pad .pad-focus { outline: 2px solid var(--brass); outline-offset: 3px; }
+  html.pad .nav-item.pad-focus { outline-offset: -2px; background: rgba(169,130,64,0.09); padding-left: 14px; }
+  html.pad, html.pad * { cursor: none !important; }
 </style>
+<script>
+(function () {
+  function setUiScale() {
+    var u = Math.max(1, Math.min(innerWidth / 1920, innerHeight / 1080, 2));
+    window.UI_SCALE = u;
+    document.documentElement.style.setProperty('--ui', u);
+  }
+  setUiScale();
+  addEventListener('resize', setUiScale);
+})();
+</script>
 </head>
 <body>
+<!-- SPLASH (generated: _dev/splash) -->
+<style>
+#splash { --s: clamp(7px, min(1vw, 1.7778vh), 40px); position: fixed; inset: 0; z-index: 2147483000; overflow: hidden; cursor: none; display: grid; place-items: center; transform: none; font: 400 var(--s)/1 system-ui, sans-serif; background: radial-gradient(circle at 50% 50%, #f3ecdf, #ddd0bb 80%); }
+#splash * { box-sizing: border-box; margin: 0; padding: 0; }
+#splash .sp-box { position: relative; font-size: calc(var(--s) * 1.5); }
+#splash .sp-box * { position: absolute; display: block; max-width: none; max-height: none; min-width: 0; overflow: visible; }
+#splash .sp-by { position: absolute; left: 0; right: 0; top: 66%; text-align: center; white-space: nowrap; font: 600 max(16px, calc(var(--s) * 1.35))/1.2 system-ui, sans-serif; }
+#splash.go { animation: sp-out .22s ease-in both; }
+@keyframes sp-out { to { opacity: 0; } }
+@keyframes sp-spin { to { transform: rotate(1turn); } }
+@keyframes sp-bob { 0%, 100% { transform: translateY(.3em); } 50% { transform: translateY(-.3em); } }
+@keyframes sp-blink { 50% { opacity: .15; } }
+#splash .sp-hx{animation:spk-hx .75s ease-in-out infinite alternate}#splash .sp-hy{animation:spk-hy .75s ease-in-out infinite alternate}
+@keyframes spk-hx{0%,12%{transform:none}88%,100%{transform:translateX(8em)}}@keyframes spk-hy{0%,12%,88%,100%{transform:none}50%{transform:translateY(-1.7em) scale(1.18)}}
+</style>
+<div id="splash" data-min="500" data-out="230" role="status" aria-label="Loading"><div class="sp-box" style="width:11em;height:5em"><svg  viewBox="0 0 30 30" style="left:4em;top:1.6em;width:3em;height:3em;"><circle cx="15" cy="15" r="14" fill="#2a2523" /><circle cx="15" cy="15" r="9.5" fill="none" stroke="#4a413c" stroke-width="1.6"/></svg><i class="sp-hx" style="left:0em;top:1.6em;width:3em;height:3em;"><svg class="sp-hy" viewBox="0 0 30 30" style="left:0em;top:0em;width:3em;height:3em;"><circle cx="15" cy="15" r="14" fill="#b9352c" /><circle cx="15" cy="15" r="9.5" fill="none" stroke="#dd6a5e" stroke-width="1.6"/></svg></i></div></div>
+<script>
+// Loading screen core (same in every game; source: _dev/splash/core.js). The markup above is on screen from the first
+// paint and lifts by itself once the page has loaded and drawn a few frames (data-on="selector": also wait for that element;
+// data-manual: the game calls SPLASH.done()). CSS animations named sp-load* are progress: done() runs them quickly to their
+// end, adds .go (the fade), then removes everything after data-out ms. Any key, click or pad button skips the data-min
+// wait. While it is up no key, click or pad button reaches the game.
+window.SPLASH = (() => {
+  const el = document.getElementById('splash'), RUN = 200, eat = ['keydown', 'keyup', 'pointerdown', 'pointerup', 'mousedown', 'mouseup', 'click', 'touchstart', 'touchend', 'wheel'];
+  let t0 = performance.now(), ready = false, skipped = false, going = false, loaded = false, n = 0, held = false, modal = null;
+  // Outside <body> (some games move everything in it into a scaled stage) and in the top layer (nothing draws above it).
+  const raise = () => { if (!el.showPopover) return; el.popover = 'manual'; if (el.matches(':popover-open')) el.hidePopover(); el.showPopover(); };
+  el.style.cssText += ';width:100%;height:100%;max-width:none;max-height:none;margin:0;border:0;padding:0';
+  document.documentElement.append(el);
+  raise();
+  requestAnimationFrame(() => { t0 = performance.now(); });
+  const pads = navigator.getGamepads ? navigator.getGamepads.bind(navigator) : () => [], pressed = () => [...pads()].some((p) => p && p.buttons.some((b) => b.pressed));
+  navigator.getGamepads = () => (SP.up || (held && (held = pressed())) ? [] : pads());   // a button held through the lift counts once let go
+  const hush = (e) => { e.stopImmediatePropagation(); if (e.type === 'keydown' || e.type === 'pointerdown') SP.skip(); };
+  const end = () => { if (!SP.up) return; held = pressed(); SP.up = false; for (const t of eat) removeEventListener(t, hush, true); el.remove(); };
+  const go = () => {
+    if (going || !ready) return;
+    const wait = skipped ? 0 : t0 + +el.dataset.min - performance.now();
+    if (wait > 0) return void setTimeout(go, wait);
+    going = true;
+    let run = 0;
+    for (const a of el.getAnimations({ subtree: true })) {
+      const left = /^sp-load/.test(a.animationName) ? a.effect.getComputedTiming().endTime - a.currentTime : 0;
+      if (left > RUN) { a.updatePlaybackRate(left / RUN); run = RUN; }
+    }
+    setTimeout(() => {
+      el.classList.add('go');
+      setTimeout(end, +el.dataset.out);
+    }, run);
+  };
+  const SP = { up: true, skip() { skipped = true; go(); }, done() { if (ready) return; ready = true; go(); }, end };
+  for (const t of eat) addEventListener(t, hush, { capture: true, passive: false });
+  if ('manual' in el.dataset) addEventListener('error', () => { if (!ready) end(); });   // a game that failed to start can't call done()
+  addEventListener('load', () => { loaded = true; });
+  addEventListener('DOMContentLoaded', () => setTimeout(() => { loaded = true; }, 2500));   // offline, a web font can hold 'load' back
+  requestAnimationFrame(function tick() {
+    if (!SP.up) return;
+    requestAnimationFrame(tick);
+    const m = document.querySelector('dialog:modal');   // a <dialog> the game opened meanwhile went on top: go back over it
+    if (m && m !== modal) { modal = m; raise(); }
+    if (!skipped && pressed()) SP.skip();
+    if ('manual' in el.dataset || !loaded) return;
+    if (el.dataset.on && performance.now() - t0 < 15000 && !document.querySelector(el.dataset.on)) return;
+    if (++n > 4) SP.done();
+  });
+  return SP;
+})();
+</script>
+<script>for (let i = 0; i < 4; i++) document.write('<scr' + 'ipt src="data:text/javascript,' + i + '"></scr' + 'ipt>');</script>
+<!-- /SPLASH -->
 
 <!-- MENU -->
 <div id="menu" class="stage">
   <div class="stage-grid">
     <div class="stage-main">
-      <div class="eyebrow">The Board Room</div>
       <div class="title">Checkers</div>
       <div class="hair"></div>
-      <div class="blurb">Simple rules, ruthless arithmetic. Force the jump, take the back row, crown a king.</div>
       <div class="nav-list">
         <button class="nav-item" onclick="showDifficulty()">
           <span class="nav-num">01</span><span class="nav-label">Play the Engine</span><span class="nav-arrow">&rarr;</span>
@@ -563,16 +664,13 @@
 <div id="difficulty-screen" class="stage">
   <div class="stage-grid">
     <div class="stage-main">
-      <div class="eyebrow">Set the Terms</div>
       <div class="title">The Engine</div>
       <div class="hair"></div>
-      <div class="blurb">Three strengths, one board. You play Red and move first.</div>
       <div class="diff-options">
         <button class="diff-btn" onclick="selectDiff('easy')"><span class="diff-icon">&#9679;</span>Easy</button>
         <button class="diff-btn active" onclick="selectDiff('medium')"><span class="diff-icon">&#9679;&#9679;</span>Medium</button>
         <button class="diff-btn" onclick="selectDiff('hard')"><span class="diff-icon">&#9679;&#9679;&#9679;</span>Hard</button>
       </div>
-      <div class="elo-label" id="eloLabel">Search depth scales with level</div>
       <div class="row-actions">
         <button class="btn btn-primary" onclick="startGame('bot')">Begin</button>
         <button class="btn btn-secondary" onclick="showMenu()">Back</button>
@@ -584,7 +682,6 @@
         <div class="side-rule"></div>
         <div class="side-cap">Opponent</div>
         <div class="side-value">The Engine</div>
-        <div class="side-note">Minimax &middot; alpha&ndash;beta</div>
       </div>
       <div class="side-foot">YOU PLAY RED</div>
     </div>
@@ -639,7 +736,7 @@
   <div id="pauseOverlay">
     <div class="panel">
       <div id="pauseMain" class="panel-col" style="align-items:center;">
-        <div class="panel-eyebrow">Intermission</div>
+        <div class="panel-eyebrow"><span class="kb-only">Esc to resume</span><span class="pad-only">☰ to resume</span></div>
         <div class="panel-title">Game Paused</div>
         <div class="panel-rule" style="margin:2px 0 10px;"></div>
         <button class="btn btn-secondary" style="width:100%;" onclick="closePauseMenu()">Resume</button>
@@ -662,7 +759,6 @@
 <!-- SETTINGS (reachable from main menu and pause; never touches game state) -->
 <div id="settingsOverlay" onclick="if (event.target === this) closeSettings()">
   <div class="panel">
-    <div class="panel-eyebrow">Preferences</div>
     <div class="panel-title">Settings</div>
     <div class="panel-rule" style="margin:2px 0 6px;"></div>
     <div class="vol-row">
@@ -671,6 +767,21 @@
     </div>
     <input type="range" id="volSlider" class="vol-slider" min="0" max="100" step="1"
            oninput="setVolumeUI(this.value)" onchange="SFX.select()">
+    <div class="vol-row" style="margin-top:4px;"><span class="vol-label">Controls</span></div>
+    <div class="ctl-list ctl-kb">
+      <b>Click</b><span>Pick a piece, then its square</span>
+      <b>Esc / P</b><span>Pause</span>
+    </div>
+    <div class="ctl-list ctl-pad">
+      <b>D-pad / L stick</b><span>Move the cursor</span>
+      <b>A</b><span>Pick a piece, then its square</span>
+      <b>B</b><span>Put the piece back / Back</span>
+      <b>☰</b><span>Pause</span>
+    </div>
+    <div class="panel-row ctl-toggle" id="ctl-toggle">
+      <button class="btn btn-ghost" data-ctl="kb">Keyboard &amp; mouse</button>
+      <button class="btn btn-ghost" data-ctl="pad">Controller</button>
+    </div>
     <button class="btn btn-secondary" style="width:100%;margin-top:6px;" onclick="closeSettings()">Done</button>
   </div>
 </div>
@@ -812,6 +923,7 @@ function openSettings() {
   const v = SFX.getVolume();
   document.getElementById('volSlider').value = v;
   document.getElementById('volValue').textContent = v;
+  ctlRender(true);
   document.getElementById('settingsOverlay').classList.add('on');
 }
 function closeSettings() { document.getElementById('settingsOverlay').classList.remove('on'); }
@@ -825,9 +937,27 @@ document.addEventListener('keydown', e => {
   }
 }, true);
 
+function isPaused() { return document.getElementById('pauseOverlay').style.display === 'flex'; }
+let botDeferred = false;   // the engine's turn came up while paused: it moves on Resume
 function closePauseMenu() {
   document.getElementById('pauseOverlay').style.display = 'none';
+  if (botDeferred) {
+    botDeferred = false;   // Restart / Main Menu from the pause menu leave it Red's turn or the game inactive: no move
+    const gen = gameEpoch;   // startGame bumps it: a new game inside the 300 ms drops this move
+    setTimeout(() => { if (gen === gameEpoch && gameActive && currentMode === 'bot' && currentPlayer === botColor && !multiJumpPiece) runBot(); }, 300);
+  }
 }
+// Esc / P: open or close the pause menu during a game (a confirm step backs out to the menu first).
+document.addEventListener('keydown', e => {
+  if (e.key !== 'Escape' && e.key !== 'p' && e.key !== 'P') return;
+  if (e.repeat || document.getElementById('game').style.display === 'none') return;
+  if (document.getElementById('settingsOverlay').classList.contains('on')) return;
+  if (document.getElementById('gl-exit-confirm').style.display === 'flex') return;
+  if (document.getElementById('winOverlay').style.display === 'flex') return;
+  if (!isPaused()) { if (gameActive) openPauseMenu(); }
+  else if (document.getElementById('pauseConfirm').style.display === 'flex') backToPause();
+  else closePauseMenu();
+});
 
 function showConfirm(action) {
   document.getElementById('pauseMain').style.display = 'none';
@@ -933,10 +1063,13 @@ function setupCanvases() {
   const wrapper = boardCanvas.parentElement;
   const size = wrapper.offsetWidth;
   CELL_SIZE = size / 8;
+  // Backing store at real screen pixels (page zoom × DPR) so the board stays crisp when scaled up.
+  const k = (window.UI_SCALE || 1) * (window.devicePixelRatio || 1);
 
   [boardCanvas, pieceCanvas, overlayCanvas].forEach(c => {
-    c.width  = size;
-    c.height = size;
+    c.width  = Math.round(size * k);
+    c.height = Math.round(size * k);
+    c.getContext('2d').setTransform(k, 0, 0, k, 0, 0);
   });
 
   bCtx = boardCanvas.getContext('2d');
@@ -1256,6 +1389,17 @@ function drawOverlay() {
       oCtx.strokeRect(c * cs + 1.5, r * cs + 1.5, cs - 3, cs - 3);
     });
   }
+
+  // Gamepad cursor (only while the pad is the device in use and it's our move)
+  if (padCursorOn()) {
+    const x = pad.c * cs, y = pad.r * cs, w = Math.max(3, cs * 0.07);
+    oCtx.lineWidth = w;
+    oCtx.strokeStyle = 'rgba(22,22,26,0.85)';
+    oCtx.strokeRect(x + w / 2, y + w / 2, cs - w, cs - w);
+    oCtx.lineWidth = Math.max(1.5, w * 0.4);
+    oCtx.strokeStyle = '#d9b15e';
+    oCtx.strokeRect(x + w * 1.2, y + w * 1.2, cs - w * 2.4, cs - w * 2.4);
+  }
 }
 
 // ════════════════════════════════════════════════════════
@@ -1372,15 +1516,19 @@ function applyMove(move, brd) {
 //  CLICK HANDLER
 // ════════════════════════════════════════════════════════
 function handleClick(e) {
-  if (!gameActive || animating) return;
-  if (currentMode === 'bot' && currentPlayer === botColor) return;
-  if (currentMode === 'online' && currentPlayer !== onlineColor) return;
-
   const rect = pieceCanvas.getBoundingClientRect();
   const x = e.clientX - rect.left;
   const y = e.clientY - rect.top;
-  const col = Math.floor(x / CELL_SIZE);
-  const row = Math.floor(y / CELL_SIZE);
+  const col = Math.floor(x / (rect.width / 8));    // rect is in screen px (page zoom)
+  const row = Math.floor(y / (rect.height / 8));
+  clickCell(row, col);
+}
+// one click on a square (the mouse and the pad's A both come through here)
+function clickCell(row, col) {
+  if (!gameActive || animating) return;
+  if (currentMode === 'bot' && currentPlayer === botColor) return;
+  if (currentMode === 'online' && currentPlayer !== onlineColor) return;
+  if (row < 0 || row > 7 || col < 0 || col > 7) return;
 
   // If in multi-jump mode, only allow the chained piece
   if (multiJumpPiece) {
@@ -1921,6 +2069,7 @@ function botContinueJump(r, c) {
 
 function runBot() {
   if (!gameActive) return;
+  if (isPaused()) { botDeferred = true; return; }
 
   const depths = { easy: 2, medium: 4, hard: 6 };
   const depth = depths[difficulty] || 4;
@@ -1959,13 +2108,204 @@ window.addEventListener('resize', () => {
   }
 });
 
+// ════════════════════════════════════════════════════════
+//  GAMEPAD (standard mapping)
+//  Board: D-pad / left stick move a cursor one square per press (repeats when
+//  held); A = clicking that square (clickCell, the mouse's own path, so the
+//  turn / bot / online-seat checks all apply and online sends the same move);
+//  B puts a picked-up piece back (not mid-jump); ☰ pauses. The cursor shows
+//  only on our move. Menus: D-pad / stick move a highlight, A picks, B = Esc / Back.
+//  Anything held when the screen changes (buttons AND directions) is ignored
+//  until it's let go: the A that starts a game or picks Resume never moves.
+// ════════════════════════════════════════════════════════
+const PB = { A: 0, B: 1, MENU: 9, UP: 12, DOWN: 13, LEFT: 14, RIGHT: 15 };
+const STICK_ON = 0.5, STICK_OFF = 0.35;   // a stick "press" starts past 0.5, ends under 0.35
+const pad = { idx: -1, surface: undefined, held: [], stale: new Set(), dir: null, dirCalm: true, repeatAt: 0,
+              focus: null, r: 5, c: 4, board: null, shown: '' };
+const DIR_VEC = { ArrowUp: [0, -1], ArrowDown: [0, 1], ArrowLeft: [-1, 0], ArrowRight: [1, 0] };
+function padConnected() { return [...(navigator.getGamepads ? navigator.getGamepads() : [])].some(p => p && p.connected); }
+function padActive() { return document.documentElement.classList.contains('pad'); }
+function padKey(key) { document.body.dispatchEvent(new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true })); }
+
+// Settings doubles as the controls page: with a pad it opens on the controller list
+// and shows the Keyboard & mouse | Controller toggle.
+let ctlView = 'kb';
+function ctlRender(reset) {
+  const has = padConnected();
+  if (reset || !has) ctlView = has ? 'pad' : 'kb';
+  document.documentElement.classList.toggle('pad-ctl', ctlView === 'pad');
+  const t = document.getElementById('ctl-toggle');
+  t.classList.toggle('show', has);
+  t.querySelectorAll('button').forEach(b => b.classList.toggle('on', b.dataset.ctl === ctlView));
+}
+document.querySelectorAll('#ctl-toggle button').forEach(b => b.addEventListener('click', () => { SFX.select(); ctlView = b.dataset.ctl; ctlRender(false); }));
+const settingsOpen = () => document.getElementById('settingsOverlay').classList.contains('on');
+addEventListener('gamepadconnected', () => { if (settingsOpen()) ctlRender(true); });
+addEventListener('gamepaddisconnected', () => { if (settingsOpen()) ctlRender(true); });
+
+// topmost thing on screen; null = the board is live (or nothing to drive)
+function padLayer() {
+  const $ = id => document.getElementById(id);
+  const flex = el => el && el.style.display === 'flex';
+  if (flex($('gl-exit-confirm'))) return $('gl-exit-confirm');
+  const lo = $('lsdk-overlay');
+  if (lo && getComputedStyle(lo).display !== 'none') return lo;
+  if (settingsOpen()) return $('settingsOverlay');
+  if (flex($('pauseOverlay'))) return flex($('pauseConfirm')) ? $('pauseConfirm') : $('pauseMain');
+  if ($('difficulty-screen').classList.contains('on')) return $('difficulty-screen');
+  if ($('menu').classList.contains('on')) return $('menu');   // before the result overlay: it stays set under a hidden #game
+  if (flex($('winOverlay'))) return $('winOverlay');
+  return null;
+}
+function padEls(layer) {
+  return [...layer.querySelectorAll('button, input[type=range], .lsdk-tab')]
+    .filter(el => !el.disabled && el.getClientRects().length && getComputedStyle(el).visibility !== 'hidden');
+}
+function padSetFocus(el) {
+  if (pad.focus) pad.focus.classList.remove('pad-focus');
+  pad.focus = el;
+  if (!el) return;
+  el.classList.add('pad-focus');
+  if (el.focus) el.focus({ preventScroll: true });
+}
+function padDefaultFocus(layer) {
+  const els = padEls(layer);
+  return els.find(el => el.classList.contains('btn-primary')) || els.find(el => el.type === 'range') || els[0] || null;
+}
+function padMove(layer, dx, dy) {
+  const els = padEls(layer);
+  if (!els.includes(pad.focus)) { padSetFocus(padDefaultFocus(layer)); return; }
+  const cur = pad.focus;
+  if (cur.type === 'range' && dx) {          // slider: left/right change the value
+    cur.value = Math.max(+cur.min, Math.min(+cur.max, +cur.value + dx * 5));
+    cur.dispatchEvent(new Event('input', { bubbles: true }));
+    cur.dispatchEvent(new Event('change', { bubbles: true }));
+    return;
+  }
+  const r = cur.getBoundingClientRect(), cx = r.left + r.width / 2, cy = r.top + r.height / 2;
+  let best = null, bestScore = Infinity;
+  for (const el of els) {
+    if (el === cur) continue;
+    const q = el.getBoundingClientRect();
+    const ex = q.left + q.width / 2 - cx, ey = q.top + q.height / 2 - cy;
+    if (ex * dx + ey * dy <= 4) continue;
+    const gap = Math.max(0, dx > 0 ? q.left - r.right : dx < 0 ? r.left - q.right : dy > 0 ? q.top - r.bottom : r.top - q.bottom);
+    const s = gap * 2 + Math.abs(dx ? ey : ex) * 0.5;   // nearest row/column first, then the most in line
+    if (s < bestScore) { bestScore = s; best = el; }
+  }
+  if (best) padSetFocus(best);
+}
+// D-pad first, else the left stick's dominant axis (with hysteresis so a diagonal doesn't flicker)
+function padDirOf(p) {
+  const b = i => p.buttons[i] && p.buttons[i].pressed;
+  if (b(PB.UP)) return 'ArrowUp';     if (b(PB.DOWN))  return 'ArrowDown';
+  if (b(PB.LEFT)) return 'ArrowLeft'; if (b(PB.RIGHT)) return 'ArrowRight';
+  const x = p.axes[0] || 0, y = p.axes[1] || 0, m = Math.hypot(x, y);
+  const along = { ArrowLeft: -x, ArrowRight: x, ArrowUp: -y, ArrowDown: y };
+  if (pad.dir && along[pad.dir] > STICK_OFF && along[pad.dir] + 0.15 > Math.max(Math.abs(x), Math.abs(y))) return pad.dir;
+  if (m < STICK_ON) return null;
+  return Math.abs(x) > Math.abs(y) ? (x > 0 ? 'ArrowRight' : 'ArrowLeft') : (y > 0 ? 'ArrowDown' : 'ArrowUp');
+}
+// can the local player move right now? (the same checks clickCell makes)
+function padMyTurn() {
+  return gameActive && !animating &&
+         !(currentMode === 'bot' && currentPlayer === botColor) &&
+         !(currentMode === 'online' && currentPlayer !== onlineColor);
+}
+function padCursorOn() { return padActive() && !padLayer() && padMyTurn(); }
+function padPoll() {
+  requestAnimationFrame(padPoll);
+  const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+  for (const p of pads) {                     // the most recently used pad wins
+    if (!p || !p.connected || p.mapping !== 'standard') continue;
+    if (p.buttons.some(b => b.pressed) || Math.hypot(p.axes[0] || 0, p.axes[1] || 0) > STICK_ON) pad.idx = p.index;
+  }
+  const p = pad.idx >= 0 ? pads[pad.idx] : null;
+  const live = p && p.connected;
+  const layer = padLayer();
+  const onBoard = !layer && document.getElementById('game').style.display !== 'none';
+  if (pad.board !== board) {                  // new game: cursor starts in front of our pieces
+    pad.board = board;
+    const black = currentMode === 'online' && onlineColor === BLACK_PLAYER;
+    pad.r = black ? 2 : 5; pad.c = black ? 3 : 4;
+  }
+  let dir = live ? padDirOf(p) : null;
+  if (layer !== pad.surface) {               // screen changed: anything still held is stale
+    pad.surface = layer;
+    if (live) p.buttons.forEach((b, i) => { if (b.pressed) pad.stale.add(i); });
+    pad.dirCalm = !dir;
+    padSetFocus(layer && padActive() ? padDefaultFocus(layer) : null);
+    if (!layer && padActive() && document.activeElement && document.activeElement.blur) document.activeElement.blur();
+  }
+  const shown = onBoard && padCursorOn() ? pad.r + ',' + pad.c : '';
+  if (shown !== pad.shown) { pad.shown = shown; if (oCtx) drawOverlay(); }
+  if (!live) return;
+  const now = performance.now();
+  const edge = i => {
+    const down = !!(p.buttons[i] && p.buttons[i].pressed), was = pad.held[i];
+    pad.held[i] = down;
+    if (!down) { pad.stale.delete(i); return false; }
+    return !was && !pad.stale.has(i);
+  };
+  const pressed = {};
+  for (const i of [PB.A, PB.B, PB.MENU]) pressed[i] = edge(i);
+  if (!dir) pad.dirCalm = true;
+  if (!pad.dirCalm) dir = null;               // held from the last screen: wait for centre
+  const newDir = dir && dir !== pad.dir;
+  pad.dir = dir;
+
+  let wake = false;                           // first pad press only shows the highlight / cursor
+  if (Object.values(pressed).some(Boolean) || newDir) {
+    if (!padActive()) { document.documentElement.classList.add('pad'); wake = true; }
+  }
+  if (wake) { if (layer) padSetFocus(padDefaultFocus(layer)); pad.repeatAt = now + 380; return; }
+
+  if (dir) {
+    const [dx, dy] = DIR_VEC[dir];
+    const step = newDir || now >= pad.repeatAt;
+    if (step) pad.repeatAt = now + (newDir ? 380 : 140);
+    if (step && layer) padMove(layer, dx, dy);
+    else if (step && onBoard && padMyTurn()) {
+      pad.r = Math.max(0, Math.min(7, pad.r + dy));
+      pad.c = Math.max(0, Math.min(7, pad.c + dx));
+    }
+  }
+  if (!layer) {                               // live board
+    if (!onBoard) return;
+    if (pressed[PB.A] && padMyTurn()) clickCell(pad.r, pad.c);
+    if (pressed[PB.B] && padMyTurn() && selectedCell && !multiJumpPiece) { selectedCell = null; validMoves = []; drawOverlay(); }
+    if (pressed[PB.MENU]) padKey('Escape');
+    return;
+  }
+  if (pressed[PB.A]) {
+    const els = padEls(layer);
+    if (els.includes(pad.focus) && pad.focus.type !== 'range') pad.focus.click();
+    else if (!els.includes(pad.focus)) padSetFocus(padDefaultFocus(layer));
+  }
+  if (pressed[PB.B] || pressed[PB.MENU]) {
+    if (layer.id === 'lsdk-overlay') document.getElementById('lsdk-cancel-btn').click();   // the lobby has no Esc
+    else if (layer.id === 'difficulty-screen') { if (pressed[PB.B]) showMenu(); }
+    else padKey('Escape');
+  }
+}
+requestAnimationFrame(padPoll);
+// mouse / real keys take the device back: drop the pad highlight + cursor
+let padMouseAt = null;
+addEventListener('mousemove', e => {
+  // Chromium re-sends a still mouse (same spot, no movement) when the layout changes: not the mouse coming back
+  const at = e.clientX + ',' + e.clientY, moved = padMouseAt !== null && at !== padMouseAt;
+  padMouseAt = at;
+  if (!moved && !e.movementX && !e.movementY) return;
+  if (padActive()) { document.documentElement.classList.remove('pad'); padSetFocus(null); }
+});
+addEventListener('keydown', e => { if (e.isTrusted && padActive()) { document.documentElement.classList.remove('pad'); padSetFocus(null); } }, true);
+
 showMenu();
 </script>
 
 <!-- EXIT GAME CONFIRM (launcher) -->
 <div id="gl-exit-confirm">
   <div class="panel glx-panel">
-    <div class="panel-eyebrow">Leaving</div>
     <div class="glx-title">Exit Game?</div>
     <div class="panel-rule"></div>
     <div class="glx-body">Leave the board and return to the launcher?</div>
@@ -1989,7 +2329,7 @@ showMenu();
     no.addEventListener('click', hide);
     yes.addEventListener('click', function(){ window.close(); });
     document.addEventListener('keydown', function(e){
-      if(e.key==='Escape' && ov.style.display!=='none'){ e.stopPropagation(); hide(); }
+      if(e.key==='Escape' && ov.style.display==='flex'){ e.stopPropagation(); hide(); }
     }, true);
   }
   if(document.readyState==='loading') document.addEventListener('DOMContentLoaded', init);

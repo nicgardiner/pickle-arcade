@@ -62,6 +62,8 @@ const LEADERBOARD_GAMES = new Set([
   'switch_hunter_9',
   'stations',
   'vehicle_crimes',
+  'closing_time',
+  'void_assault_2',
 ]);
 (function injectLeaderboardSDK() {
   const params = new URLSearchParams(window.location.search);
@@ -215,12 +217,13 @@ const LAUNCHER_API = {
   dubYtProbe:  (url)  => ipcRenderer.invoke('dub-yt-probe', url),
   dubYtImport: (url)  => ipcRenderer.invoke('dub-yt-import', url),
   dubYtSearch: (opts) => ipcRenderer.invoke('dub-yt-search', opts),
+  dubYtCancel: () => ipcRenderer.invoke('dub-yt-cancel'),
 
   // Dev Shelf — cards for the in-development projects in _dev/. Dev machine
   // only: main answers available=false in packaged builds (where _dev doesn't
   // exist anyway), and the renderer hides the whole view unless it's true.
   devShelfAvailable: () => ipcRenderer.invoke('dev-shelf-available'),
-  devShelfScan:      () => ipcRenderer.invoke('dev-shelf-scan'),
+  devShelfScan:      (saved) => ipcRenderer.invoke('dev-shelf-scan', saved),
   devShelfOpen:      (name) => ipcRenderer.invoke('dev-shelf-open', name),
   devShelfReveal:    (name, rel) => ipcRenderer.invoke('dev-shelf-reveal', name, rel),
   devShelfSetMeta:   (name, patch) => ipcRenderer.invoke('dev-shelf-set-meta', name, patch),
@@ -230,9 +233,11 @@ const LAUNCHER_API = {
   devShelfNotesRead: () => ipcRenderer.invoke('dev-shelf-notes-read'),
   devShelfNotesWrite:(cards) => ipcRenderer.invoke('dev-shelf-notes-write', cards),
 
-  // Partner portal — partner mode only (_dev/partner.json + run from source);
-  // main refuses every one of these otherwise. Dev Shelf's Published tab.
+  // Partner portal — Dev Shelf's My Games tab in partner mode (_dev/partner.json),
+  // Partners on Nic's source run. Outside partner mode main answers only scan,
+  // requests, open and the dev log.
   partnerScan:         () => ipcRenderer.invoke('partner-scan'),
+  partnerRequests:     () => ipcRenderer.invoke('partner-requests'),
   partnerBuild:        (id) => ipcRenderer.invoke('partner-build', id),
   partnerOpen:         (id, rel) => ipcRenderer.invoke('partner-open', id, rel),
   partnerLogRead:      (id) => ipcRenderer.invoke('partner-log-read', id),
@@ -254,7 +259,7 @@ const GAME_API_BY_GAME = {
   scribble_sled:  ['sledList', 'sledRead', 'sledWrite', 'sledDelete', 'sledRename', 'sledCopy', 'sledExport'],
   windward_isles: ['townbuilderList', 'townbuilderRead', 'townbuilderWrite', 'townbuilderDelete',
                    'townbuilderRename', 'townbuilderCopy', 'townbuilderExport'],
-  dub_club:       ['dubExportClip', 'dubSceneImportProgress', 'dubYtProbe', 'dubYtImport', 'dubYtSearch'],
+  dub_club:       ['dubExportClip', 'dubSceneImportProgress', 'dubYtProbe', 'dubYtImport', 'dubYtSearch', 'dubYtCancel'],
 };
 // (Baseline feature-checks electronAPI.setMinimumSize, which never existed — leave it.)
 
@@ -289,11 +294,16 @@ function installPickleFreeze() {
   w.setInterval = (fn, ms, ...a) => typeof fn !== 'function' ? sI(fn, ms, ...a)
     : sI(function () { if (!frozen()) fn.apply(this, a); }, ms);
   performance.now = () => (frozen() ? at : pnow()) - off;
-  Date.now = () => (frozen() ? at : pnow()) - off + (dnow() - pnow());
+  // floor: the real Date.now is an integer; a fractional one broke Firestore integerValue writes (lobby rooms)
+  Date.now = () => Math.floor((frozen() ? at : pnow()) - off + (dnow() - pnow()));
   const ctxs = new Set(), paused = new Set();
   for (const k of ['AudioContext', 'webkitAudioContext']) {
     const AC = w[k];
-    if (typeof AC === 'function') w[k] = class extends AC { constructor(...a) { super(...a); ctxs.add(this); } };
+    if (typeof AC === 'function') w[k] = class extends AC {
+      // No latencyHint asked for → a 20 ms buffer, not Chromium's 10: at 10 a busy PC crackles (Nic 2026-12-23).
+      // A game that is an instrument asks for 'interactive' itself and gets it.
+      constructor(o, ...a) { super({ latencyHint: 'playback', ...o }, ...a); ctxs.add(this); }
+    };
   }
   w.addEventListener('pickle-freeze', () => {
     if (depth++) return;
